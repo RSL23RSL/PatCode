@@ -24,6 +24,11 @@
         </activity>
 
         <activity
+            android:name=".LevantamentosActivity"
+            android:exported="false"
+            android:parentActivityName=".MainActivity" />
+
+        <activity
             android:name=".CaptureActivityPortrait"
             android:screenOrientation="portrait"
             android:stateNotNeeded="true"

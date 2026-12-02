@@ -2,4 +2,5 @@
 <paths>
     <external-files-path name="dados" path="." />
     <files-path name="interno" path="." />
+    <cache-path name="exportar" path="." />
 </paths>

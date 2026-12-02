@@ -2,10 +2,13 @@ package br.patcode.app
 
 import android.content.ClipData
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
@@ -15,83 +18,159 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.chip.Chip
+import com.google.android.material.chip.ChipGroup
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import java.io.File
+import java.text.Normalizer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var repo: Repositorio
-    private val itens = mutableListOf<ItemPatrimonio>()   // mais recente primeiro
-    private lateinit var adapter: ItensAdapter
+    private enum class Filtro { LIDOS, ENCONTRADOS, FALTANDO, NAO_CADASTRADOS }
+    private enum class Formato(val rotulo: String, val ext: String, val mime: String) {
+        XLSX("Planilha Excel (.xlsx)", "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        PDF("Relatório PDF", "pdf", "application/pdf"),
+        CSV("Arquivo CSV", "csv", "text/csv"),
+        TEXTO("Texto na mensagem", "txt", "text/plain")
+    }
 
+    private lateinit var repo: Repositorio
+    private lateinit var lev: Levantamento
+    private val leituras = mutableListOf<ItemPatrimonio>()     // ordem cronológica
+    private var oficial: List<ItemOficial> = emptyList()
+    private var comp = Comparacao(emptyList(), emptyList())
+
+    private val visiveis = mutableListOf<Linha>()
+    private lateinit var adapter: ItensAdapter
+    private var filtro = Filtro.LIDOS
+    private var filtroLocal: String? = null
+    private var busca = ""
+
+    private lateinit var txtLevantamento: TextView
     private lateinit var editLocal: EditText
     private lateinit var checkContinuo: CheckBox
     private lateinit var checkLanterna: CheckBox
-    private lateinit var txtContador: TextView
+    private lateinit var txtResumoLista: TextView
+    private lateinit var progresso: LinearProgressIndicator
+    private lateinit var btnImportar: MaterialButton
+    private lateinit var btnFiltroLocal: MaterialButton
+    private lateinit var scrollFiltros: View
+    private lateinit var chipLidos: Chip
+    private lateinit var chipEncontrados: Chip
+    private lateinit var chipFaltando: Chip
+    private lateinit var chipNaoCadastrados: Chip
     private lateinit var txtVazio: TextView
+    private lateinit var lista: RecyclerView
 
     private val prefs by lazy { getSharedPreferences("patcode", MODE_PRIVATE) }
-    private val formatoData = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale("pt", "BR"))
 
-    private val leitor = registerForActivityResult(ScanContract()) { resultado ->
-        val conteudo = resultado.contents
-        if (conteudo == null) {
-            // Usuário voltou da câmera sem ler nada: encerra a leitura contínua.
-            return@registerForActivityResult
-        }
-        processarCodigo(conteudo, resultado.formatName ?: "", vindoDaCamera = true)
+    // ---------------- Contratos (câmera, arquivos, telas) ----------------
+
+    private val leitor = registerForActivityResult(ScanContract()) { r ->
+        val conteudo = r.contents ?: return@registerForActivityResult   // voltou sem ler: encerra
+        processarCodigo(conteudo, r.formatName ?: "", vindoDaCamera = true)
     }
 
-    private val exportador =
-        registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-            if (uri == null) return@registerForActivityResult
-            try {
-                contentResolver.openOutputStream(uri)?.use {
-                    it.write(repo.gerarCsv(itens.asReversed()).toByteArray(Charsets.UTF_8))
-                }
-                toast("Cópia salva com sucesso")
-            } catch (e: Exception) {
-                toast("Erro ao salvar: ${e.message}")
-            }
+    private val seletorLista = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) lerListaOficial(uri)
+    }
+
+    private var bytesPendentes: ByteArray? = null
+    private val salvarXlsx = registerForActivityResult(
+        ActivityResultContracts.CreateDocument(Formato.XLSX.mime)) { gravarCopia(it) }
+    private val salvarPdf = registerForActivityResult(
+        ActivityResultContracts.CreateDocument(Formato.PDF.mime)) { gravarCopia(it) }
+    private val salvarCsv = registerForActivityResult(
+        ActivityResultContracts.CreateDocument(Formato.CSV.mime)) { gravarCopia(it) }
+
+    private val telaLevantamentos = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()) { r ->
+        val id = r.data?.getStringExtra(LevantamentosActivity.EXTRA_ID)
+        if (r.resultCode == RESULT_OK && id != null) {
+            prefs.edit().putString("levantamento", id).apply()
         }
+        carregarLevantamento()
+        if (r.data?.getBooleanExtra(LevantamentosActivity.EXTRA_NOVO, false) == true) {
+            perguntarImportarNovo()
+        }
+    }
+
+    // ---------------- Ciclo de vida ----------------
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         title = "PatCode – Patrimônio"
 
-        repo = Repositorio(this)
-        itens.addAll(repo.carregar().asReversed())
+        repo = Repositorio(getExternalFilesDir(null) ?: filesDir)
+        repo.migrarSeNecessario()
 
+        txtLevantamento = findViewById(R.id.txtLevantamento)
         editLocal = findViewById(R.id.editLocal)
         checkContinuo = findViewById(R.id.checkContinuo)
         checkLanterna = findViewById(R.id.checkLanterna)
-        txtContador = findViewById(R.id.txtContador)
+        txtResumoLista = findViewById(R.id.txtResumoLista)
+        progresso = findViewById(R.id.progresso)
+        btnImportar = findViewById(R.id.btnImportar)
+        btnFiltroLocal = findViewById(R.id.btnFiltroLocal)
+        scrollFiltros = findViewById(R.id.scrollFiltros)
+        chipLidos = findViewById(R.id.chipLidos)
+        chipEncontrados = findViewById(R.id.chipEncontrados)
+        chipFaltando = findViewById(R.id.chipFaltando)
+        chipNaoCadastrados = findViewById(R.id.chipNaoCadastrados)
         txtVazio = findViewById(R.id.txtVazio)
+        lista = findViewById(R.id.lista)
 
         editLocal.setText(prefs.getString("local", ""))
         checkContinuo.isChecked = prefs.getBoolean("continuo", false)
         checkLanterna.isChecked = prefs.getBoolean("lanterna", false)
 
-        adapter = ItensAdapter(itens) { pos -> if (pos >= 0) abrirItem(pos) }
-        findViewById<RecyclerView>(R.id.lista).apply {
-            layoutManager = LinearLayoutManager(this@MainActivity)
-            adapter = this@MainActivity.adapter
-        }
+        adapter = ItensAdapter(visiveis) { linha -> aoTocarLinha(linha) }
+        lista.layoutManager = LinearLayoutManager(this)
+        lista.adapter = adapter
 
         findViewById<View>(R.id.btnEscanear).setOnClickListener { iniciarLeitura() }
         findViewById<View>(R.id.btnDigitar).setOnClickListener { digitarCodigo() }
-        findViewById<View>(R.id.btnCompartilhar).setOnClickListener { compartilharArquivo() }
+        findViewById<View>(R.id.btnLimpar).setOnClickListener { limparLeituras() }
+        findViewById<View>(R.id.btnCompartilhar).setOnClickListener { escolherFormato(compartilhar = true) }
+        findViewById<View>(R.id.btnLevantamentos).setOnClickListener { abrirLevantamentos() }
+        btnImportar.setOnClickListener { importarLista() }
+        btnFiltroLocal.setOnClickListener { escolherFiltroLocal() }
 
-        atualizarTela()
+        findViewById<ChipGroup>(R.id.grupoFiltros).setOnCheckedStateChangeListener { _, ids ->
+            filtro = when (ids.firstOrNull()) {
+                R.id.chipEncontrados -> Filtro.ENCONTRADOS
+                R.id.chipFaltando -> Filtro.FALTANDO
+                R.id.chipNaoCadastrados -> Filtro.NAO_CADASTRADOS
+                else -> Filtro.LIDOS
+            }
+            aplicarFiltros()
+        }
+        findViewById<EditText>(R.id.editBusca).addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                busca = s?.toString()?.trim() ?: ""
+                aplicarFiltros()
+            }
+        })
+
+        carregarLevantamento()
+        if (!prefs.getBoolean("ajuda_vista", false)) {
+            prefs.edit().putBoolean("ajuda_vista", true).apply()
+            mostrarAjuda()
+        }
     }
 
     override fun onPause() {
@@ -103,15 +182,130 @@ class MainActivity : AppCompatActivity() {
             .apply()
     }
 
-    // ---------- Leitura ----------
+    // ---------------- Levantamento atual ----------------
+
+    private fun carregarLevantamento() {
+        val id = prefs.getString("levantamento", null)
+        lev = id?.let { repo.obter(it) }
+            ?: repo.listar().firstOrNull()
+            ?: repo.criar("Levantamento 1")
+        prefs.edit().putString("levantamento", lev.id).apply()
+        leituras.clear()
+        leituras.addAll(repo.carregarLeituras(lev.id))
+        oficial = repo.carregarLista(lev.id)
+        filtroLocal = null
+        atualizarTela()
+    }
+
+    private fun abrirLevantamentos() {
+        telaLevantamentos.launch(
+            Intent(this, LevantamentosActivity::class.java).putExtra(LevantamentosActivity.EXTRA_ATUAL, lev.id)
+        )
+    }
+
+    private fun perguntarImportarNovo() {
+        dialogo()
+            .setTitle("Levantamento criado")
+            .setMessage("Você tem a lista oficial de patrimônio deste local?\n\n" +
+                    "Importe agora, ANTES de começar a escanear: assim o app avisa na hora se o item " +
+                    "consta ou não na lista e mostra o que está faltando.\n\n" +
+                    "Se preferir, dá para importar depois pelo menu ⋮.")
+            .setPositiveButton("Importar lista") { _, _ -> importarLista() }
+            .setNegativeButton("Agora não", null)
+            .show()
+    }
+
+    // ---------------- Tela ----------------
+
+    private fun atualizarTela() {
+        comp = Comparacao(leituras, oficial)
+        txtLevantamento.text = "📁 ${lev.nome}"
+        supportActionBar?.subtitle = null
+
+        if (comp.temLista) {
+            txtResumoLista.text = "Lista oficial: ${comp.totalOficial} itens\n" +
+                    "✔ Encontrados: ${comp.encontrados} (${comp.percentual()}%)   " +
+                    "✖ Faltando: ${comp.faltando.size}   ⚠ Não cadastrados: ${comp.naoCadastrados}"
+            progresso.visibility = View.VISIBLE
+            progresso.setProgressCompat(comp.percentual(), false)
+            btnImportar.visibility = View.GONE
+            scrollFiltros.visibility = View.VISIBLE
+        } else {
+            txtResumoLista.text = "${comp.totalLidos} itens lidos. Sem lista oficial: importe a lista " +
+                    "para conferir o que foi encontrado e o que está faltando."
+            progresso.visibility = View.GONE
+            btnImportar.visibility = View.VISIBLE
+            scrollFiltros.visibility = View.GONE
+            if (filtro != Filtro.LIDOS) chipLidos.isChecked = true
+            filtro = Filtro.LIDOS
+        }
+        chipLidos.text = "Lidos (${comp.totalLidos})"
+        chipEncontrados.text = "Encontrados (${comp.encontrados})"
+        chipFaltando.text = "Faltando (${comp.faltando.size})"
+        chipNaoCadastrados.text = "Não cadastrados (${comp.naoCadastrados})"
+        aplicarFiltros()
+    }
+
+    private fun aplicarFiltros() {
+        val base = when (filtro) {
+            Filtro.LIDOS -> comp.linhasLidas
+            Filtro.ENCONTRADOS -> comp.linhasLidas.filter { it.situacao == Situacao.ENCONTRADO }
+            Filtro.NAO_CADASTRADOS -> comp.linhasLidas.filter { it.situacao == Situacao.NAO_CADASTRADO }
+            Filtro.FALTANDO -> comp.faltando
+        }
+        val local = filtroLocal
+        val termo = busca
+        val filtradas = base.filter { l ->
+            (local == null || l.local.trim().equals(local, ignoreCase = true)) &&
+                    (termo.isEmpty() || l.codigo.contains(termo, true) || l.descricao.contains(termo, true) ||
+                            l.observacao.contains(termo, true) || l.local.contains(termo, true))
+        }
+        visiveis.clear()
+        visiveis.addAll(filtradas)
+        adapter.notifyDataSetChanged()
+
+        btnFiltroLocal.text = if (local == null) "Local: todos" else "Local: $local"
+        txtVazio.visibility = if (visiveis.isEmpty()) View.VISIBLE else View.GONE
+        txtVazio.text = when {
+            leituras.isEmpty() && filtro != Filtro.FALTANDO ->
+                "Nenhuma etiqueta lida ainda.\nToque em ESCANEAR ETIQUETA para começar."
+            filtro == Filtro.FALTANDO && local == null && termo.isEmpty() -> "🎉 Nenhum item faltando!"
+            else -> "Nenhum item corresponde ao filtro."
+        }
+    }
+
+    private fun escolherFiltroLocal() {
+        val locais = (leituras.map { it.local } + oficial.map { it.local })
+            .map { it.trim() }.filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }.sortedBy { it.lowercase() }
+        if (locais.isEmpty()) {
+            toast("Nenhum local informado ainda")
+            return
+        }
+        val opcoes = arrayOf("Todos os locais") + locais.toTypedArray()
+        val marcado = filtroLocal?.let { f -> locais.indexOfFirst { it.equals(f, true) } + 1 } ?: 0
+        dialogo()
+            .setTitle("Filtrar por local")
+            .setSingleChoiceItems(opcoes, marcado) { d, i ->
+                filtroLocal = if (i == 0) null else locais[i - 1]
+                aplicarFiltros()
+                d.dismiss()
+            }
+            .show()
+    }
+
+    // ---------------- Leitura ----------------
 
     private fun iniciarLeitura() {
+        val dica = when {
+            comp.temLista -> "Encontrados ${comp.encontrados} de ${comp.totalOficial}" +
+                    if (checkContinuo.isChecked) " – volte para encerrar" else ""
+            checkContinuo.isChecked -> "Leitura contínua (${leituras.size} itens) – volte para encerrar"
+            else -> "Aponte para o código de barras da etiqueta"
+        }
         val opcoes = ScanOptions().apply {
             setDesiredBarcodeFormats(ScanOptions.ALL_CODE_TYPES)
-            setPrompt(
-                if (checkContinuo.isChecked) "Leitura contínua (${itens.size} itens) – volte para encerrar"
-                else "Aponte para o código de barras da etiqueta"
-            )
+            setPrompt(dica)
             setBeepEnabled(true)
             setOrientationLocked(true)
             setTorchEnabled(checkLanterna.isChecked)
@@ -124,43 +318,44 @@ class MainActivity : AppCompatActivity() {
         val codigo = bruto.trim()
         if (codigo.isEmpty()) return
         val continuo = vindoDaCamera && checkContinuo.isChecked
+        val norm = normalizarCodigo(codigo)
 
-        if (itens.any { it.codigo == codigo }) {
+        if (leituras.any { normalizarCodigo(it.codigo) == norm }) {
             if (continuo) {
-                toast("⚠ $codigo já registrado – ignorado")
+                toast("⚠ $codigo já foi lido – ignorado")
                 lerNovamente()
             } else {
-                AlertDialog.Builder(this)
-                    .setTitle("Código já registrado")
-                    .setMessage("O patrimônio $codigo já está na lista. Registrar novamente?")
-                    .setPositiveButton("Registrar") { _, _ -> adicionar(codigo, formato) }
+                dialogo()
+                    .setTitle("Código já lido")
+                    .setMessage("O patrimônio $codigo já está neste levantamento. Registrar novamente?")
+                    .setPositiveButton("Registrar") { _, _ -> adicionar(codigo, formato, null) }
                     .setNegativeButton("Cancelar", null)
                     .show()
             }
             return
         }
-        adicionar(codigo, formato)
+        adicionar(codigo, formato, null)
         if (continuo) lerNovamente()
     }
 
     private fun lerNovamente() {
-        Handler(Looper.getMainLooper()).postDelayed({ iniciarLeitura() }, 400)
+        Handler(Looper.getMainLooper()).postDelayed({ iniciarLeitura() }, 500)
     }
 
-    private fun adicionar(codigo: String, formato: String) {
-        val item = ItemPatrimonio(
-            codigo = codigo,
-            formato = formato.replace('_', ' '),
-            dataHora = formatoData.format(Date()),
-            local = editLocal.text.toString().trim(),
-            observacao = ""
-        )
-        itens.add(0, item)
-        salvar()
-        adapter.notifyItemInserted(0)
-        findViewById<RecyclerView>(R.id.lista).scrollToPosition(0)
+    private fun adicionar(codigo: String, formato: String, localPadrao: String?) {
+        val local = editLocal.text.toString().trim().ifBlank { localPadrao ?: "" }
+        leituras.add(ItemPatrimonio(codigo, formato.replace('_', ' '), Repositorio.agora(), local, ""))
+        repo.salvarLeituras(lev.id, leituras)
         atualizarTela()
-        if (!checkContinuo.isChecked) toast("✔ $codigo registrado")
+        lista.scrollToPosition(0)
+
+        if (comp.temLista) {
+            val of = comp.buscarOficial(codigo)
+            if (of != null) toast("✔ $codigo" + if (of.descricao.isNotBlank()) " – ${of.descricao}" else "")
+            else toast("⚠ $codigo NÃO consta na lista oficial")
+        } else if (!checkContinuo.isChecked) {
+            toast("✔ $codigo registrado")
+        }
     }
 
     private fun digitarCodigo() {
@@ -168,7 +363,7 @@ class MainActivity : AppCompatActivity() {
             hint = "Número do patrimônio"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
         }
-        AlertDialog.Builder(this)
+        dialogo()
             .setTitle("Digitar código")
             .setMessage("Use quando a etiqueta estiver danificada ou ilegível.")
             .setView(comMargem(campo))
@@ -179,69 +374,335 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    // ---------- Edição ----------
+    // ---------------- Itens ----------------
 
-    private fun abrirItem(pos: Int) {
-        val item = itens[pos]
+    private fun aoTocarLinha(linha: Linha) {
+        val leitura = linha.leitura
+        if (leitura == null) {
+            // Item faltando: permite marcar como encontrado manualmente
+            dialogo()
+                .setTitle(linha.codigo)
+                .setMessage(listOf(linha.descricao, if (linha.local.isNotBlank()) "Local oficial: ${linha.local}" else "")
+                    .filter { it.isNotBlank() }.joinToString("\n") + "\n\nEste item ainda não foi lido.")
+                .setPositiveButton("Marcar como encontrado") { _, _ ->
+                    adicionar(linha.codigo, "MANUAL", linha.local)
+                }
+                .setNegativeButton("Fechar", null)
+                .show()
+            return
+        }
         val campo = EditText(this).apply {
             hint = "Observação (estado, responsável…)"
-            setText(item.observacao)
+            setText(leitura.observacao)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         }
-        AlertDialog.Builder(this)
-            .setTitle(item.codigo)
-            .setMessage("${item.dataHora}\nLocal: ${item.local.ifBlank { "—" }}\nFormato: ${item.formato}")
+        val info = buildString {
+            if (linha.descricao.isNotBlank()) append(linha.descricao).append('\n')
+            append("Situação: ").append(linha.situacao.rotulo).append('\n')
+            append(leitura.dataHora).append('\n')
+            append("Local: ").append(leitura.local.ifBlank { "—" }).append('\n')
+            append("Formato: ").append(leitura.formato)
+        }
+        dialogo()
+            .setTitle(leitura.codigo)
+            .setMessage(info)
             .setView(comMargem(campo))
             .setPositiveButton("Salvar") { _, _ ->
-                item.observacao = campo.text.toString().trim()
-                salvar(); adapter.notifyItemChanged(pos)
+                leitura.observacao = campo.text.toString().trim()
+                repo.salvarLeituras(lev.id, leituras)
+                atualizarTela()
             }
-            .setNeutralButton("Excluir") { _, _ -> confirmarExclusao(pos) }
+            .setNeutralButton("Excluir") { _, _ -> confirmarExclusao(leitura) }
             .setNegativeButton("Fechar", null)
             .show()
     }
 
-    private fun confirmarExclusao(pos: Int) {
-        AlertDialog.Builder(this)
-            .setMessage("Excluir o registro ${itens[pos].codigo}?")
-            .setPositiveButton("Excluir") { _, _ ->
-                itens.removeAt(pos)
-                salvar(); adapter.notifyDataSetChanged(); atualizarTela()
+    private fun confirmarExclusao(item: ItemPatrimonio) {
+        val desc = comp.buscarOficial(item.codigo)?.descricao ?: ""
+        dialogo()
+            .setTitle("Confirmar exclusão")
+            .setMessage("Excluir a leitura abaixo?\n\n${item.codigo}" +
+                    (if (desc.isNotBlank()) " – $desc" else "") +
+                    "\n${item.dataHora}" + (if (item.local.isNotBlank()) " · ${item.local}" else "") +
+                    "\n\nEssa ação não pode ser desfeita.")
+            .setPositiveButton("Sim, excluir") { _, _ ->
+                val i = leituras.indexOfFirst { it === item }
+                if (i >= 0) leituras.removeAt(i)
+                repo.salvarLeituras(lev.id, leituras)
+                atualizarTela()
+                toast("Leitura ${item.codigo} excluída")
             }
             .setNegativeButton("Cancelar", null)
             .show()
     }
 
-    // ---------- Compartilhar / visualizar ----------
-
-    private fun compartilharArquivo() {
-        if (itens.isEmpty()) { toast("Nenhum item para compartilhar"); return }
-        salvar()
-        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", repo.arquivo)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/csv"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "Levantamento de patrimônio – ${itens.size} itens")
-            putExtra(Intent.EXTRA_TEXT, "Segue em anexo o levantamento de patrimônio (${itens.size} itens).")
-            clipData = ClipData.newRawUri("patrimonio", uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    /** Botão "Limpar": apagar uma leitura escolhida ou todas, sempre com confirmação. */
+    private fun limparLeituras() {
+        if (leituras.isEmpty()) {
+            toast("Não há leituras para apagar neste levantamento")
+            return
         }
-        startActivity(Intent.createChooser(intent, "Enviar arquivo por…"))
+        dialogo()
+            .setTitle("Limpar leituras – ${lev.nome}")
+            .setItems(arrayOf(
+                "Escolher UMA leitura para apagar",
+                "Apagar TODAS as leituras (${leituras.size})"
+            )) { _, i ->
+                if (i == 0) escolherLeituraParaApagar() else confirmarApagarTodas()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
-    private fun compartilharTexto() {
-        if (itens.isEmpty()) { toast("Nenhum item para compartilhar"); return }
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "Levantamento de patrimônio")
-            putExtra(Intent.EXTRA_TEXT, repo.gerarTexto(itens.asReversed()))
+    private fun escolherLeituraParaApagar() {
+        val itens = leituras.asReversed().toList()          // mais recente primeiro
+        val rotulos = itens.map { l ->
+            val desc = comp.buscarOficial(l.codigo)?.descricao ?: ""
+            buildString {
+                append(l.codigo)
+                if (desc.isNotBlank()) append(" – ").append(desc.take(30))
+                append("\n   ").append(l.dataHora.take(16))
+                if (l.local.isNotBlank()) append(" · ").append(l.local)
+            }
+        }.toTypedArray()
+        dialogo()
+            .setTitle("Toque na leitura que deseja apagar")
+            .setItems(rotulos) { _, i -> confirmarExclusao(itens[i]) }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun confirmarApagarTodas() {
+        val n = leituras.size
+        dialogo()
+            .setTitle("Apagar TODAS as leituras?")
+            .setMessage("Todas as $n leituras de \"${lev.nome}\" serão apagadas.\n\n" +
+                    "A lista oficial importada é mantida.\n" +
+                    "Essa ação não pode ser desfeita. Se precisar dos dados, toque em Cancelar " +
+                    "e compartilhe o relatório antes.")
+            .setPositiveButton("Sim, apagar todas") { _, _ ->
+                leituras.clear()
+                repo.salvarLeituras(lev.id, leituras)
+                atualizarTela()
+                toast("$n leituras apagadas")
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    // ---------------- Lista oficial ----------------
+
+    private fun importarLista() {
+        if (oficial.isNotEmpty()) {
+            dialogo()
+                .setTitle("Substituir lista oficial?")
+                .setMessage("Este levantamento já tem uma lista com ${oficial.size} itens. " +
+                        "A nova lista vai substituí-la. As leituras feitas são mantidas.")
+                .setPositiveButton("Escolher arquivo") { _, _ -> abrirSeletor() }
+                .setNegativeButton("Cancelar", null)
+                .show()
+        } else {
+            abrirSeletor()
         }
-        startActivity(Intent.createChooser(intent, "Enviar lista por…"))
+    }
+
+    private fun abrirSeletor() {
+        toast("Escolha o arquivo da lista oficial (.xlsx ou .csv)")
+        seletorLista.launch(arrayOf("*/*"))
+    }
+
+    private fun lerListaOficial(uri: Uri) {
+        toast("Lendo arquivo…")
+        Thread {
+            val resultado: Result<List<List<String>>> = runCatching {
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("Não foi possível abrir o arquivo.")
+                ImportadorLista.lerTabela(bytes)
+            }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                resultado.onSuccess { tabela ->
+                    if (tabela.size < 2) {
+                        erro("O arquivo precisa ter uma linha de títulos e pelo menos um item.")
+                    } else {
+                        escolherColunaCodigo(tabela)
+                    }
+                }.onFailure { e ->
+                    erro(e.message ?: "Arquivo inválido. Use .xlsx ou .csv.")
+                }
+            }
+        }.start()
+    }
+
+    private fun nomesColunas(tabela: List<List<String>>): List<String> {
+        val cab = tabela[0]
+        val n = tabela.take(50).maxOf { it.size }
+        return (0 until n).map { i ->
+            val titulo = cab.getOrElse(i) { "" }.ifBlank { "(sem título)" }
+            val exemplo = tabela.drop(1).map { it.getOrElse(i) { "" } }.firstOrNull { it.isNotBlank() } ?: ""
+            "${ImportadorLista.letraColuna(i)}: $titulo" + if (exemplo.isNotEmpty()) "  (ex.: ${exemplo.take(25)})" else ""
+        }
+    }
+
+    private fun escolherColunaCodigo(tabela: List<List<String>>) {
+        val nomes = nomesColunas(tabela)
+        var escolha = ImportadorLista.sugerirCodigo(tabela[0]).coerceIn(0, nomes.size - 1)
+        dialogo()
+            .setTitle("1/3 – Coluna do Nº de patrimônio")
+            .setSingleChoiceItems(nomes.toTypedArray(), escolha) { _, i -> escolha = i }
+            .setPositiveButton("Próximo") { _, _ -> escolherColunaDescricao(tabela, escolha) }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun escolherColunaDescricao(tabela: List<List<String>>, colCodigo: Int) {
+        val nomes = listOf("— Nenhuma —") + nomesColunas(tabela)
+        var escolha = ImportadorLista.sugerirDescricao(tabela[0], colCodigo) + 1
+        dialogo()
+            .setTitle("2/3 – Coluna da descrição do bem")
+            .setSingleChoiceItems(nomes.toTypedArray(), escolha) { _, i -> escolha = i }
+            .setPositiveButton("Próximo") { _, _ -> escolherColunaLocal(tabela, colCodigo, escolha - 1) }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun escolherColunaLocal(tabela: List<List<String>>, colCodigo: Int, colDesc: Int) {
+        val nomes = listOf("— Nenhuma —") + nomesColunas(tabela)
+        var escolha = ImportadorLista.sugerirLocal(tabela[0], setOf(colCodigo, colDesc)) + 1
+        dialogo()
+            .setTitle("3/3 – Coluna do local / setor (opcional)")
+            .setSingleChoiceItems(nomes.toTypedArray(), escolha) { _, i -> escolha = i }
+            .setPositiveButton("Importar") { _, _ -> concluirImportacao(tabela, colCodigo, colDesc, escolha - 1) }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun concluirImportacao(tabela: List<List<String>>, colCodigo: Int, colDesc: Int, colLocal: Int) {
+        val itens = ImportadorLista.montarItens(tabela, colCodigo, colDesc, colLocal)
+        if (itens.isEmpty()) {
+            erro("Nenhum código encontrado na coluna escolhida.")
+            return
+        }
+        repo.salvarLista(lev.id, itens)
+        oficial = itens
+        atualizarTela()
+        val ignorados = tabela.size - 1 - itens.size
+        dialogo()
+            .setTitle("Lista importada ✔")
+            .setMessage("${itens.size} itens importados para \"${lev.nome}\"." +
+                    (if (ignorados > 0) "\n$ignorados linhas ignoradas (vazias ou repetidas)." else "") +
+                    "\n\nAgora é só escanear. Use os filtros Encontrados / Faltando / Não cadastrados para conferir.")
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
+    private fun removerLista() {
+        if (oficial.isEmpty()) { toast("Este levantamento não tem lista oficial"); return }
+        dialogo()
+            .setTitle("Remover lista oficial?")
+            .setMessage("A lista com ${oficial.size} itens será removida deste levantamento. As leituras são mantidas.")
+            .setPositiveButton("Remover") { _, _ ->
+                repo.removerLista(lev.id)
+                oficial = emptyList()
+                atualizarTela()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    // ---------------- Compartilhar / exportar ----------------
+
+    private fun escolherFormato(compartilhar: Boolean) {
+        if (leituras.isEmpty() && oficial.isEmpty()) { toast("Nenhum item para exportar"); return }
+        val formatos = if (compartilhar) Formato.values().toList() else Formato.values().filter { it != Formato.TEXTO }
+        dialogo()
+            .setTitle(if (compartilhar) "Compartilhar como…" else "Salvar cópia como…")
+            .setItems(formatos.map { it.rotulo }.toTypedArray()) { _, i ->
+                val f = formatos[i]
+                try {
+                    if (compartilhar) compartilhar(f) else salvarCopia(f)
+                } catch (e: Exception) {
+                    erro("Não foi possível gerar o arquivo: ${e.message}")
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun gerarBytes(f: Formato): ByteArray = when (f) {
+        Formato.XLSX -> Exportador.xlsx(lev.nome, comp, Repositorio.agora())
+        Formato.CSV -> Exportador.csv(comp).toByteArray(Charsets.UTF_8)
+        Formato.TEXTO -> Exportador.texto(lev.nome, comp).toByteArray(Charsets.UTF_8)
+        Formato.PDF -> {
+            val out = java.io.ByteArrayOutputStream()
+            RelatorioPdf.gerar(lev.nome, comp, Repositorio.agora(), out)
+            out.toByteArray()
+        }
+    }
+
+    private fun nomeArquivo(f: Formato): String {
+        val semAcento = Normalizer.normalize(lev.nome, Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
+        val seguro = semAcento.replace(Regex("[^A-Za-z0-9_-]+"), "_").trim('_').take(40).ifEmpty { "levantamento" }
+        val data = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+        return "Patrimonio_${seguro}_$data.${f.ext}"
+    }
+
+    private fun compartilhar(f: Formato) {
+        val assunto = "Levantamento de patrimônio – ${lev.nome}"
+        if (f == Formato.TEXTO) {
+            val i = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, assunto)
+                putExtra(Intent.EXTRA_TEXT, Exportador.texto(lev.nome, comp))
+            }
+            startActivity(Intent.createChooser(i, "Enviar por…"))
+            return
+        }
+        val pasta = File(cacheDir, "exportar").apply { mkdirs() }
+        pasta.listFiles()?.forEach { it.delete() }
+        val arquivo = File(pasta, nomeArquivo(f))
+        arquivo.writeBytes(gerarBytes(f))
+        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", arquivo)
+        val resumo = if (comp.temLista)
+            "Lidos: ${comp.totalLidos} | Encontrados: ${comp.encontrados} de ${comp.totalOficial} | " +
+                    "Faltando: ${comp.faltando.size} | Não cadastrados: ${comp.naoCadastrados}"
+        else "Itens lidos: ${comp.totalLidos}"
+        val i = Intent(Intent.ACTION_SEND).apply {
+            type = f.mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, assunto)
+            putExtra(Intent.EXTRA_TEXT, "$assunto\n$resumo")
+            clipData = ClipData.newRawUri(arquivo.name, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(i, "Enviar ${f.rotulo} por…"))
+    }
+
+    private fun salvarCopia(f: Formato) {
+        bytesPendentes = gerarBytes(f)
+        val nome = nomeArquivo(f)
+        when (f) {
+            Formato.XLSX -> salvarXlsx.launch(nome)
+            Formato.PDF -> salvarPdf.launch(nome)
+            else -> salvarCsv.launch(nome)
+        }
+    }
+
+    private fun gravarCopia(uri: Uri?) {
+        val bytes = bytesPendentes
+        bytesPendentes = null
+        if (uri == null || bytes == null) return
+        try {
+            contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+            toast("Cópia salva com sucesso")
+        } catch (e: Exception) {
+            erro("Erro ao salvar: ${e.message}")
+        }
     }
 
     private fun verArquivo() {
-        val conteudo = if (repo.arquivo.exists())
-            repo.arquivo.readText(Charsets.UTF_8).removePrefix("﻿") else "(arquivo vazio)"
+        val f = repo.arquivoLeituras(lev.id)
+        val conteudo = if (f.exists()) f.readText(Charsets.UTF_8).removePrefix(Csv.BOM) else "(nenhuma leitura)"
         val tv = TextView(this).apply {
             text = conteudo
             setTextIsSelectable(true)
@@ -252,13 +713,15 @@ class MainActivity : AppCompatActivity() {
         val rolagem = android.widget.ScrollView(this).apply {
             addView(android.widget.HorizontalScrollView(this@MainActivity).apply { addView(tv) })
         }
-        AlertDialog.Builder(this)
-            .setTitle(Repositorio.NOME_ARQUIVO)
+        dialogo()
+            .setTitle("leituras.csv – ${lev.nome}")
             .setView(rolagem)
             .setPositiveButton("Fechar", null)
-            .setNeutralButton("Compartilhar") { _, _ -> compartilharArquivo() }
+            .setNeutralButton("Compartilhar") { _, _ -> escolherFormato(compartilhar = true) }
             .show()
     }
+
+    // ---------------- Menu ----------------
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.menu_main, menu)
@@ -267,25 +730,20 @@ class MainActivity : AppCompatActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
+            R.id.menu_levantamentos -> abrirLevantamentos()
+            R.id.menu_importar -> importarLista()
+            R.id.menu_remover_lista -> removerLista()
+            R.id.menu_salvar_copia -> escolherFormato(compartilhar = false)
             R.id.menu_ver_arquivo -> verArquivo()
-            R.id.menu_compartilhar_texto -> compartilharTexto()
-            R.id.menu_exportar -> {
-                val data = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                exportador.launch("patrimonio_$data.csv")
-            }
-            R.id.menu_limpar -> AlertDialog.Builder(this)
-                .setTitle("Apagar tudo?")
-                .setMessage("Os ${itens.size} registros serão apagados. Compartilhe o arquivo antes, se precisar dele.")
-                .setPositiveButton("Apagar") { _, _ ->
-                    itens.clear(); salvar(); adapter.notifyDataSetChanged(); atualizarTela()
-                }
-                .setNegativeButton("Cancelar", null)
-                .show()
-            R.id.menu_sobre -> AlertDialog.Builder(this)
-                .setTitle("Arquivo de dados")
-                .setMessage("Os registros são salvos automaticamente em:\n\n${repo.arquivo.absolutePath}\n\n" +
-                        "Formato CSV (separado por ponto e vírgula), abre no Excel ou Google Planilhas.\n\n" +
-                        "Para guardar em outra pasta (ex.: Downloads), use o menu \"Salvar cópia em…\".")
+            R.id.menu_limpar -> limparLeituras()
+            R.id.menu_ajuda -> mostrarAjuda()
+            R.id.menu_sobre -> dialogo()
+                .setTitle("Onde ficam os arquivos")
+                .setMessage("Cada levantamento fica em uma pasta própria:\n\n" +
+                        "${File(repo.pasta, lev.id).absolutePath}\n\n" +
+                        "• leituras.csv – etiquetas lidas\n• lista_oficial.csv – lista importada\n\n" +
+                        "No Android 11 ou superior essa pasta é protegida. Para ter o arquivo em Downloads, " +
+                        "use o menu \"Salvar cópia em…\".")
                 .setPositiveButton("OK", null)
                 .show()
             else -> return super.onOptionsItemSelected(item)
@@ -293,14 +751,28 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
-    // ---------- Utilidades ----------
-
-    private fun salvar() = repo.salvar(itens.asReversed())   // arquivo em ordem cronológica
-
-    private fun atualizarTela() {
-        txtContador.text = if (itens.size == 1) "1 item registrado" else "${itens.size} itens registrados"
-        txtVazio.visibility = if (itens.isEmpty()) View.VISIBLE else View.GONE
+    private fun mostrarAjuda() {
+        dialogo()
+            .setTitle("Como usar o PatCode")
+            .setMessage(
+                "1. LEVANTAMENTO – toque em \"Trocar\" e crie um levantamento para cada inventário " +
+                        "(ex.: \"Prédio A – 2026\").\n\n" +
+                        "2. LISTA OFICIAL – logo depois de criar o levantamento e ANTES de escanear, " +
+                        "toque em \"Importar lista oficial\" e escolha a planilha (.xlsx) ou .csv. " +
+                        "Indique a coluna do nº de patrimônio, da descrição e do local.\n\n" +
+                        "3. LOCAL – digite a sala/setor onde você está. Ele é gravado em cada leitura.\n\n" +
+                        "4. ESCANEAR – leia as etiquetas. O app avisa se o item não consta na lista.\n\n" +
+                        "5. CONFERIR – use os filtros Encontrados, Faltando e Não cadastrados, " +
+                        "a busca e o filtro por local.\n\n" +
+                        "6. COMPARTILHAR – envie em Excel, PDF, CSV ou texto por e-mail ou WhatsApp."
+            )
+            .setPositiveButton("Entendi", null)
+            .show()
     }
+
+    // ---------------- Utilidades ----------------
+
+    private fun dialogo() = MaterialAlertDialogBuilder(this)
 
     private fun comMargem(v: View): View = FrameLayout(this).apply {
         val m = (20 * resources.displayMetrics.density).toInt()
@@ -309,4 +781,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+
+    private fun erro(msg: String) {
+        dialogo().setTitle("Atenção").setMessage(msg).setPositiveButton("OK", null).show()
+    }
 }
