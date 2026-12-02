@@ -1,0 +1,12 @@
+<resources>
+    <color name="dourado">#D4AF37</color>
+    <color name="dourado_escuro">#A8892A</color>
+    <color name="dourado_claro">#F6E7B4</color>
+    <color name="preto">#000000</color>
+    <color name="branco">#FFFFFF</color>
+    <color name="verde">#2E7D32</color>
+    <color name="laranja">#E65100</color>
+    <color name="vermelho">#C62828</color>
+    <color name="cinza">#757575</color>
+    <color name="fundo_icone">#D4AF37</color>
+</resources>

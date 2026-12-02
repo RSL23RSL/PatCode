@@ -1,0 +1,287 @@
+package br.patcode.app
+
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Uma leitura feita pelo app (etiqueta escaneada ou digitada). */
+data class ItemPatrimonio(
+    val codigo: String,
+    val formato: String,
+    val dataHora: String,
+    val local: String,
+    var observacao: String
+)
+
+/** Um item da lista oficial de patrimônio importada. */
+data class ItemOficial(
+    val codigo: String,
+    val descricao: String,
+    val local: String
+)
+
+/** Um levantamento (inventário) – ex.: "Prédio A – 2026". */
+data class Levantamento(
+    val id: String,
+    var nome: String,
+    val criadoEm: String
+)
+
+enum class Situacao(val rotulo: String) {
+    LIDO("Lido"),
+    ENCONTRADO("Encontrado"),
+    NAO_CADASTRADO("Não cadastrado"),
+    FALTANDO("Faltando")
+}
+
+/** Uma linha mostrada na lista da tela / nos relatórios. */
+data class Linha(
+    val codigo: String,
+    val descricao: String,
+    val local: String,
+    val dataHora: String,
+    val formato: String,
+    val observacao: String,
+    val situacao: Situacao,
+    val leitura: ItemPatrimonio?
+)
+
+/**
+ * Normaliza o código para comparação: sem espaços, maiúsculo e,
+ * se for só número, sem zeros à esquerda ("001234" == "1234").
+ */
+fun normalizarCodigo(bruto: String): String {
+    val t = bruto.trim().uppercase(Locale.ROOT).replace(Regex("\\s+"), "")
+    return if (t.isNotEmpty() && t.all { it in '0'..'9' }) t.trimStart('0').ifEmpty { "0" } else t
+}
+
+/** Compara as leituras com a lista oficial. */
+class Comparacao(leiturasCronologicas: List<ItemPatrimonio>, oficial: List<ItemOficial>) {
+
+    val temLista: Boolean = oficial.isNotEmpty()
+    private val mapaOficial = LinkedHashMap<String, ItemOficial>()
+
+    /** Leituras, da mais recente para a mais antiga. */
+    val linhasLidas: List<Linha>
+    /** Itens da lista oficial que ainda não foram lidos. */
+    val faltando: List<Linha>
+
+    val totalLidos: Int
+    val totalOficial: Int
+    val encontrados: Int
+    val naoCadastrados: Int
+
+    init {
+        for (o in oficial) {
+            val n = normalizarCodigo(o.codigo)
+            if (n.isNotEmpty() && !mapaOficial.containsKey(n)) mapaOficial[n] = o
+        }
+        val lidosNorm = HashSet<String>()
+        val lidas = ArrayList<Linha>()
+        for (l in leiturasCronologicas.asReversed()) {
+            val n = normalizarCodigo(l.codigo)
+            lidosNorm.add(n)
+            val of = mapaOficial[n]
+            val sit = when {
+                !temLista -> Situacao.LIDO
+                of != null -> Situacao.ENCONTRADO
+                else -> Situacao.NAO_CADASTRADO
+            }
+            lidas.add(
+                Linha(
+                    codigo = l.codigo,
+                    descricao = of?.descricao ?: "",
+                    local = l.local.ifBlank { of?.local ?: "" },
+                    dataHora = l.dataHora,
+                    formato = l.formato,
+                    observacao = l.observacao,
+                    situacao = sit,
+                    leitura = l
+                )
+            )
+        }
+        linhasLidas = lidas
+        faltando = mapaOficial.filterKeys { it !in lidosNorm }.values.map {
+            Linha(it.codigo, it.descricao, it.local, "", "", "", Situacao.FALTANDO, null)
+        }
+        totalLidos = leiturasCronologicas.size
+        totalOficial = mapaOficial.size
+        encontrados = if (temLista) lidosNorm.count { mapaOficial.containsKey(it) } else 0
+        naoCadastrados = if (temLista) lidosNorm.count { !mapaOficial.containsKey(it) } else 0
+    }
+
+    fun buscarOficial(codigo: String): ItemOficial? = mapaOficial[normalizarCodigo(codigo)]
+
+    fun percentual(): Int = if (totalOficial == 0) 0 else (encontrados * 100 / totalOficial)
+}
+
+/** Leitura e gravação de CSV (separador ";" por padrão, aceita aspas e quebras de linha). */
+object Csv {
+    const val BOM = "﻿"
+
+    fun escapar(v: String, sep: Char = ';'): String {
+        val limpo = v.replace("\r", " ").replace("\n", " ")
+        return if (limpo.contains(sep) || limpo.contains('"'))
+            "\"" + limpo.replace("\"", "\"\"") + "\"" else limpo
+    }
+
+    fun gerar(cabecalho: List<String>, linhas: List<List<String>>): String {
+        val sb = StringBuilder(BOM)
+        sb.append(cabecalho.joinToString(";") { escapar(it) }).append("\r\n")
+        for (l in linhas) sb.append(l.joinToString(";") { escapar(it) }).append("\r\n")
+        return sb.toString()
+    }
+
+    fun ler(texto: String, sep: Char = ';'): List<List<String>> {
+        val linhas = ArrayList<List<String>>()
+        var campos = ArrayList<String>()
+        val atual = StringBuilder()
+        var aspas = false
+        val s = texto.removePrefix(BOM)
+        var i = 0
+        while (i < s.length) {
+            val ch = s[i]
+            if (aspas) {
+                if (ch == '"') {
+                    if (i + 1 < s.length && s[i + 1] == '"') { atual.append('"'); i++ } else aspas = false
+                } else atual.append(ch)
+            } else {
+                when (ch) {
+                    '"' -> aspas = true
+                    sep -> { campos.add(atual.toString()); atual.setLength(0) }
+                    '\r' -> {}
+                    '\n' -> {
+                        campos.add(atual.toString()); atual.setLength(0)
+                        if (!(campos.size == 1 && campos[0].isEmpty())) linhas.add(campos)
+                        campos = ArrayList()
+                    }
+                    else -> atual.append(ch)
+                }
+            }
+            i++
+        }
+        if (atual.isNotEmpty() || campos.isNotEmpty()) {
+            campos.add(atual.toString())
+            if (!(campos.size == 1 && campos[0].isEmpty())) linhas.add(campos)
+        }
+        return linhas
+    }
+}
+
+/**
+ * Guarda os dados no próprio celular, em
+ * Android/data/br.patcode.app/files/levantamentos/<id>/
+ *   info.txt          nome e data de criação
+ *   leituras.csv      etiquetas lidas
+ *   lista_oficial.csv lista oficial importada (opcional)
+ */
+class Repositorio(val base: File) {
+
+    val pasta: File = File(base, "levantamentos")
+
+    private fun dir(id: String) = File(pasta, id)
+    fun arquivoLeituras(id: String) = File(dir(id), "leituras.csv")
+    private fun arquivoLista(id: String) = File(dir(id), "lista_oficial.csv")
+    private fun arquivoInfo(id: String) = File(dir(id), "info.txt")
+
+    /** Converte o arquivo da versão 1.0 (patrimonio.csv) no primeiro levantamento. */
+    fun migrarSeNecessario() {
+        val antigo = File(base, "patrimonio.csv")
+        if (!antigo.exists()) return
+        if (listar().isEmpty()) {
+            val lv = criar("Levantamento inicial")
+            antigo.copyTo(arquivoLeituras(lv.id), overwrite = true)
+        }
+        antigo.renameTo(File(base, "patrimonio_v1_backup.csv"))
+    }
+
+    fun listar(): List<Levantamento> {
+        val dirs = pasta.listFiles()?.filter { it.isDirectory } ?: return emptyList()
+        return dirs.mapNotNull { obter(it.name) }.sortedByDescending { it.id }
+    }
+
+    fun obter(id: String): Levantamento? {
+        val f = arquivoInfo(id)
+        if (!f.exists()) return null
+        val l = f.readText(Charsets.UTF_8).lines()
+        return Levantamento(id, l.getOrElse(0) { id }.ifBlank { id }, l.getOrElse(1) { "" })
+    }
+
+    fun criar(nome: String): Levantamento {
+        var id = "L" + System.currentTimeMillis()
+        while (dir(id).exists()) id += "x"
+        dir(id).mkdirs()
+        val lv = Levantamento(id, nome.trim().ifBlank { "Levantamento" }, agora())
+        gravarInfo(lv)
+        return lv
+    }
+
+    fun renomear(lv: Levantamento, nome: String) {
+        lv.nome = nome.trim().ifBlank { lv.nome }
+        gravarInfo(lv)
+    }
+
+    fun excluir(lv: Levantamento) {
+        dir(lv.id).deleteRecursively()
+    }
+
+    private fun gravarInfo(lv: Levantamento) {
+        dir(lv.id).mkdirs()
+        arquivoInfo(lv.id).writeText(lv.nome.replace("\n", " ") + "\n" + lv.criadoEm, Charsets.UTF_8)
+    }
+
+    // ---- leituras ----
+
+    fun carregarLeituras(id: String): MutableList<ItemPatrimonio> {
+        val f = arquivoLeituras(id)
+        if (!f.exists()) return mutableListOf()
+        return Csv.ler(f.readText(Charsets.UTF_8)).drop(1)
+            .filter { it.isNotEmpty() && it[0].isNotBlank() }
+            .map { c ->
+                ItemPatrimonio(
+                    codigo = c[0],
+                    formato = c.getOrElse(1) { "" },
+                    dataHora = c.getOrElse(2) { "" },
+                    local = c.getOrElse(3) { "" },
+                    observacao = c.getOrElse(4) { "" }
+                )
+            }.toMutableList()
+    }
+
+    fun salvarLeituras(id: String, itens: List<ItemPatrimonio>) {
+        dir(id).mkdirs()
+        arquivoLeituras(id).writeText(
+            Csv.gerar(
+                listOf("Codigo", "Formato", "DataHora", "Local", "Observacao"),
+                itens.map { listOf(it.codigo, it.formato, it.dataHora, it.local, it.observacao) }
+            ), Charsets.UTF_8
+        )
+    }
+
+    // ---- lista oficial ----
+
+    fun carregarLista(id: String): List<ItemOficial> {
+        val f = arquivoLista(id)
+        if (!f.exists()) return emptyList()
+        return Csv.ler(f.readText(Charsets.UTF_8)).drop(1)
+            .filter { it.isNotEmpty() && it[0].isNotBlank() }
+            .map { ItemOficial(it[0], it.getOrElse(1) { "" }, it.getOrElse(2) { "" }) }
+    }
+
+    fun salvarLista(id: String, itens: List<ItemOficial>) {
+        dir(id).mkdirs()
+        arquivoLista(id).writeText(
+            Csv.gerar(listOf("Codigo", "Descricao", "Local"),
+                itens.map { listOf(it.codigo, it.descricao, it.local) }), Charsets.UTF_8
+        )
+    }
+
+    fun removerLista(id: String) {
+        arquivoLista(id).delete()
+    }
+
+    companion object {
+        fun agora(): String = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale("pt", "BR")).format(Date())
+    }
+}

@@ -1,0 +1,60 @@
+<resources>
+    <!-- Tema do app: cabeçalho e botões dourados com letras pretas -->
+    <style name="Theme.PatCode" parent="Theme.Material3.Light">
+        <item name="colorPrimary">@color/dourado</item>
+        <item name="colorOnPrimary">@color/preto</item>
+        <item name="colorPrimaryContainer">@color/dourado_claro</item>
+        <item name="colorOnPrimaryContainer">@color/preto</item>
+        <item name="colorSecondary">@color/dourado_escuro</item>
+        <item name="colorOnSecondary">@color/preto</item>
+        <item name="colorSecondaryContainer">@color/dourado_claro</item>
+        <item name="colorOnSecondaryContainer">@color/preto</item>
+        <item name="android:statusBarColor">@color/dourado_escuro</item>
+        <item name="actionBarStyle">@style/PatCode.ActionBar</item>
+        <item name="actionBarTheme">@style/PatCode.ActionBarTheme</item>
+        <item name="materialAlertDialogTheme">@style/PatCode.Dialog</item>
+        <item name="alertDialogTheme">@style/PatCode.Dialog</item>
+    </style>
+
+    <style name="PatCode.ActionBar" parent="Widget.Material3.ActionBar.Solid">
+        <item name="background">@color/dourado</item>
+        <item name="titleTextStyle">@style/PatCode.ActionBarTitle</item>
+        <item name="subtitleTextStyle">@style/PatCode.ActionBarSubtitle</item>
+    </style>
+    <style name="PatCode.ActionBarTheme" parent="ThemeOverlay.AppCompat.ActionBar">
+        <item name="colorControlNormal">@color/preto</item>
+        <item name="android:textColorPrimary">@color/preto</item>
+        <item name="android:textColorSecondary">@color/preto</item>
+    </style>
+    <style name="PatCode.ActionBarTitle" parent="TextAppearance.Material3.TitleLarge">
+        <item name="android:textColor">@color/preto</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="PatCode.ActionBarSubtitle" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:textColor">@color/preto</item>
+    </style>
+
+    <!-- Janelas de diálogo: botão principal dourado com letra preta -->
+    <style name="PatCode.Dialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="colorPrimary">@color/dourado</item>
+        <item name="colorOnPrimary">@color/preto</item>
+        <item name="buttonBarPositiveButtonStyle">@style/PatCode.Dialog.BotaoPrincipal</item>
+        <item name="buttonBarNegativeButtonStyle">@style/PatCode.Dialog.BotaoTexto</item>
+        <item name="buttonBarNeutralButtonStyle">@style/PatCode.Dialog.BotaoTexto</item>
+    </style>
+    <style name="PatCode.Dialog.BotaoPrincipal" parent="Widget.Material3.Button">
+        <item name="android:layout_marginStart">8dp</item>
+        <item name="backgroundTint">@color/dourado</item>
+        <item name="android:textColor">@color/preto</item>
+    </style>
+    <style name="PatCode.Dialog.BotaoTexto" parent="Widget.Material3.Button.TextButton.Dialog">
+        <item name="android:textColor">@color/preto</item>
+    </style>
+
+    <!-- Botão dourado padrão das telas -->
+    <style name="PatCode.Botao" parent="Widget.Material3.Button">
+        <item name="backgroundTint">@color/dourado</item>
+        <item name="android:textColor">@color/preto</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+</resources>
