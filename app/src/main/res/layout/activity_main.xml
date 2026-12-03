@@ -42,7 +42,7 @@
             android:id="@+id/editLocal"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:inputType="textCapSentences"
+            android:inputType="textCapCharacters"
             android:maxLines="1" />
     </com.google.android.material.textfield.TextInputLayout>
 
@@ -81,11 +81,11 @@
             style="@style/PatCode.Botao"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
+            android:layout_weight="0.85"
             android:paddingStart="4dp"
             android:paddingEnd="4dp"
             android:text="⌨ Digitar"
-            android:textSize="13sp" />
+            android:textSize="12sp" />
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnLimpar"
             style="@style/PatCode.Botao"
@@ -93,21 +93,22 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
             android:layout_marginEnd="6dp"
-            android:layout_weight="1"
+            android:layout_weight="1.25"
             android:paddingStart="4dp"
             android:paddingEnd="4dp"
-            android:text="🗑 Limpar"
-            android:textSize="13sp" />
+            android:text="🗑 Limpar Leituras"
+            android:maxLines="2"
+            android:textSize="12sp" />
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnCompartilhar"
             style="@style/PatCode.Botao"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_weight="1.25"
+            android:layout_weight="1.2"
             android:paddingStart="4dp"
             android:paddingEnd="4dp"
             android:text="↗ Compartilhar"
-            android:textSize="13sp" />
+            android:textSize="12sp" />
     </LinearLayout>
 
     <!-- Lista oficial / conferência -->

@@ -184,6 +184,7 @@ class Repositorio(val base: File) {
     fun arquivoLeituras(id: String) = File(dir(id), "leituras.csv")
     private fun arquivoLista(id: String) = File(dir(id), "lista_oficial.csv")
     private fun arquivoInfo(id: String) = File(dir(id), "info.txt")
+    private fun arquivoDataLista(id: String) = File(dir(id), "lista_oficial_data.txt")
 
     /** Converte o arquivo da versão 1.0 (patrimonio.csv) no primeiro levantamento. */
     fun migrarSeNecessario() {
@@ -269,16 +270,27 @@ class Repositorio(val base: File) {
             .map { ItemOficial(it[0], it.getOrElse(1) { "" }, it.getOrElse(2) { "" }) }
     }
 
-    fun salvarLista(id: String, itens: List<ItemOficial>) {
+    fun salvarLista(id: String, itens: List<ItemOficial>, dataImportacao: String = agora()) {
         dir(id).mkdirs()
         arquivoLista(id).writeText(
             Csv.gerar(listOf("Codigo", "Descricao", "Local"),
                 itens.map { listOf(it.codigo, it.descricao, it.local) }), Charsets.UTF_8
         )
+        arquivoDataLista(id).writeText(dataImportacao, Charsets.UTF_8)
+    }
+
+    /** Data/hora em que a lista oficial foi importada ("" se não houver lista). */
+    fun dataLista(id: String): String {
+        val f = arquivoDataLista(id)
+        if (f.exists()) return f.readText(Charsets.UTF_8).trim()
+        val lista = arquivoLista(id)      // listas importadas antes da versão 2.4
+        if (!lista.exists()) return ""
+        return SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale("pt", "BR")).format(Date(lista.lastModified()))
     }
 
     fun removerLista(id: String) {
         arquivoLista(id).delete()
+        arquivoDataLista(id).delete()
     }
 
     companion object {

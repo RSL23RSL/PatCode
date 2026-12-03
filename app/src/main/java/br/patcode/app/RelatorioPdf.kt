@@ -107,19 +107,35 @@ object RelatorioPdf {
         e.y += 14f
     }
 
-    fun gerar(nome: String, comp: Comparacao, geradoEm: String, saida: OutputStream) {
+    fun gerar(
+        nome: String,
+        comp: Comparacao,
+        geradoEm: String,
+        saida: OutputStream,
+        local: String = "",
+        ord: Ordenacao = Ordenacao()
+    ) {
         val doc = PdfDocument()
         val e = Escritor(doc, "PatCode – $nome")
         try {
             e.novaPagina()
-            // Faixa dourada do título
+            // Faixa dourada do título, com o Local / Setor logo abaixo
+            val alturaFaixa = if (local.isNotBlank()) 54f else 34f
             e.fundo.color = DOURADO
-            e.canvas.drawRect(MARGEM, e.y, LARG - MARGEM, e.y + 34f, e.fundo)
+            e.canvas.drawRect(MARGEM, e.y, LARG - MARGEM, e.y + alturaFaixa, e.fundo)
             e.canvas.drawText("Levantamento de Patrimônio", MARGEM + 10f, e.y + 23f, e.titulo)
-            e.y += 50f
+            if (local.isNotBlank()) {
+                e.canvas.drawText(
+                    cortar("Local / Setor: $local", e.subtitulo, LARG - 2 * MARGEM - 20f),
+                    MARGEM + 10f, e.y + 43f, e.subtitulo
+                )
+            }
+            e.y += alturaFaixa + 16f
             e.canvas.drawText(cortar(nome, e.subtitulo, LARG - 2 * MARGEM), MARGEM, e.y, e.subtitulo)
             e.y += 16f
             e.canvas.drawText("Gerado em $geradoEm", MARGEM, e.y, e.normal)
+            e.y += 13f
+            e.canvas.drawText("Ordenado por: ${ord.descricao()}", MARGEM, e.y, e.normal)
             e.y += 20f
 
             val resumo = ArrayList<Pair<String, String>>()
@@ -145,7 +161,7 @@ object RelatorioPdf {
                 Coluna("Nº", 26f), Coluna("Código", 84f), Coluna("Descrição", 158f),
                 Coluna("Local", 92f), Coluna("Situação", 76f), Coluna("Data/hora", 87f)
             )
-            val lidas = comp.linhasLidas.asReversed()
+            val lidas = Ordenador.ordenar(comp.linhasLidas.asReversed(), ord)
             tabela(
                 e, colLidos,
                 lidas.mapIndexed { i, l ->
@@ -162,6 +178,7 @@ object RelatorioPdf {
             )
 
             if (comp.temLista) {
+                val faltando = Ordenador.ordenar(comp.faltando, ord)
                 e.garantir(60f)
                 e.canvas.drawText("Faltando (na lista oficial e não lidos)", MARGEM, e.y, e.subtitulo)
                 e.y += 8f
@@ -171,10 +188,10 @@ object RelatorioPdf {
                 )
                 tabela(
                     e, colFalt,
-                    comp.faltando.mapIndexed { i, l ->
+                    faltando.mapIndexed { i, l ->
                         listOf((i + 1).toString(), l.codigo, l.descricao, l.local, "Faltando")
                     },
-                    comp.faltando.map { VERMELHO }
+                    faltando.map { VERMELHO }
                 )
             }
             e.finalizar()

@@ -191,6 +191,49 @@ object ImportadorLista {
     fun sugerirLocal(cab: List<String>, excluir: Set<Int>) =
         cab.indices.firstOrNull { it !in excluir && reLocal.containsMatchIn(cab[it]) } ?: -1
 
+    /** Tenta adivinhar se a 1ª linha é de títulos (true) ou já é um item (false). */
+    fun pareceCabecalho(tabela: List<List<String>>): Boolean {
+        val primeira = tabela.firstOrNull() ?: return false
+        // Títulos de coluna quase nunca têm números; um nº de patrimônio sempre tem.
+        if (primeira.any { c -> c.any { it.isDigit() } }) return false
+        if (primeira.any { reCodigo.containsMatchIn(it) || reDescricao.containsMatchIn(it) || reLocal.containsMatchIn(it) })
+            return true
+        val segunda = tabela.getOrNull(1) ?: return false
+        return segunda.any { c -> c.any { it.isDigit() } }
+    }
+
+    /** Cria títulos "Coluna A", "Coluna B"… para arquivos sem linha de títulos. */
+    fun cabecalhoSintetico(tabela: List<List<String>>): List<String> {
+        val n = tabela.take(50).maxOfOrNull { it.size } ?: 1
+        return (0 until n).map { "Coluna ${letraColuna(it)}" }
+    }
+
+    /** Sem títulos: escolhe pela aparência dos dados (coluna curta e com números = código). */
+    fun sugerirCodigoPorConteudo(dados: List<List<String>>): Int {
+        val amostra = dados.take(100)
+        val n = amostra.maxOfOrNull { it.size } ?: return 0
+        var melhor = 0
+        var nota = -1.0
+        for (i in 0 until n) {
+            val vals = amostra.map { it.getOrElse(i) { "" }.trim() }.filter { it.isNotEmpty() }
+            if (vals.isEmpty()) continue
+            val pareceCodigo = vals.count { v -> v.length <= 25 && v.any { it.isDigit() } && !v.contains(' ') }
+            val distintos = vals.toSet().size.toDouble() / vals.size
+            val n2 = pareceCodigo.toDouble() / vals.size + distintos
+            if (n2 > nota) { nota = n2; melhor = i }
+        }
+        return melhor
+    }
+
+    /** Sem títulos: descrição = coluna com textos mais longos. */
+    fun sugerirDescricaoPorConteudo(dados: List<List<String>>, excluir: Int): Int {
+        val amostra = dados.take(100)
+        val n = amostra.maxOfOrNull { it.size } ?: return -1
+        return (0 until n).filter { it != excluir }
+            .maxByOrNull { i -> amostra.map { it.getOrElse(i) { "" }.length }.average() }
+            ?.takeIf { i -> amostra.any { r -> r.getOrElse(i) { "" }.any { it.isLetter() } } } ?: -1
+    }
+
     fun letraColuna(i: Int): String {
         var n = i + 1
         val sb = StringBuilder()

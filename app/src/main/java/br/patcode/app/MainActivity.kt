@@ -6,7 +6,10 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.text.Editable
+import android.text.InputFilter
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Menu
@@ -49,6 +52,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var lev: Levantamento
     private val leituras = mutableListOf<ItemPatrimonio>()     // ordem cronológica
     private var oficial: List<ItemOficial> = emptyList()
+    private var dataListaOficial = ""
     private var comp = Comparacao(emptyList(), emptyList())
 
     private val visiveis = mutableListOf<Linha>()
@@ -132,7 +136,8 @@ class MainActivity : AppCompatActivity() {
         txtVazio = findViewById(R.id.txtVazio)
         lista = findViewById(R.id.lista)
 
-        editLocal.setText(prefs.getString("local", ""))
+        editLocal.filters = arrayOf<InputFilter>(InputFilter.AllCaps())   // sempre maiúsculas
+        editLocal.setText((prefs.getString("local", "") ?: "").uppercase())
         checkContinuo.isChecked = prefs.getBoolean("continuo", false)
         checkLanterna.isChecked = prefs.getBoolean("lanterna", false)
 
@@ -173,10 +178,44 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ---------------- Alerta sonoro: item não encontrado ----------------
+
+    private var tom: ToneGenerator? = null
+    private val handlerSom = Handler(Looper.getMainLooper())
+
+    /** 3 bipes, pausa de 1 segundo, mais 3 bipes. */
+    private fun bipesNaoEncontrado() {
+        val gerador = tom ?: try {
+            ToneGenerator(AudioManager.STREAM_MUSIC, 100).also { tom = it }
+        } catch (e: RuntimeException) {
+            null
+        }
+        if (gerador == null) return
+        handlerSom.removeCallbacksAndMessages(null)
+        val atrasoInicial = 300L      // deixa terminar o bipe normal do leitor
+        val duracao = 150             // cada bipe: 150 ms
+        val passo = 250L              // 150 ms de som + 100 ms de silêncio
+        val grupo2 = atrasoInicial + 2 * passo + duracao + 1000L   // 1 s após o fim do 1º grupo
+        for (inicio in longArrayOf(atrasoInicial, grupo2)) {
+            for (k in 0 until 3) {
+                handlerSom.postDelayed({
+                    try { gerador.startTone(ToneGenerator.TONE_PROP_BEEP, duracao) } catch (_: Exception) { }
+                }, inicio + k * passo)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        handlerSom.removeCallbacksAndMessages(null)
+        tom?.release()
+        tom = null
+        super.onDestroy()
+    }
+
     override fun onPause() {
         super.onPause()
         prefs.edit()
-            .putString("local", editLocal.text.toString().trim())
+            .putString("local", editLocal.text.toString().trim().uppercase())
             .putBoolean("continuo", checkContinuo.isChecked)
             .putBoolean("lanterna", checkLanterna.isChecked)
             .apply()
@@ -193,6 +232,7 @@ class MainActivity : AppCompatActivity() {
         leituras.clear()
         leituras.addAll(repo.carregarLeituras(lev.id))
         oficial = repo.carregarLista(lev.id)
+        dataListaOficial = repo.dataLista(lev.id)
         filtroLocal = null
         atualizarTela()
     }
@@ -223,7 +263,8 @@ class MainActivity : AppCompatActivity() {
         supportActionBar?.subtitle = null
 
         if (comp.temLista) {
-            txtResumoLista.text = "Lista oficial: ${comp.totalOficial} itens\n" +
+            val importadaEm = if (dataListaOficial.isNotBlank()) " – importada em ${dataListaOficial.take(16)}" else ""
+            txtResumoLista.text = "Lista oficial: ${comp.totalOficial} itens$importadaEm\n" +
                     "✔ Encontrados: ${comp.encontrados} (${comp.percentual()}%)   " +
                     "✖ Faltando: ${comp.faltando.size}   ⚠ Não cadastrados: ${comp.naoCadastrados}"
             progresso.visibility = View.VISIBLE
@@ -345,7 +386,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun adicionar(codigo: String, formato: String, localPadrao: String?) {
-        val local = editLocal.text.toString().trim().ifBlank { localPadrao ?: "" }
+        val local = editLocal.text.toString().trim().uppercase().ifBlank { localPadrao ?: "" }
         leituras.add(ItemPatrimonio(codigo, formato.replace('_', ' '), Repositorio.agora(), local, ""))
         repo.salvarLeituras(lev.id, leituras)
         atualizarTela()
@@ -354,7 +395,10 @@ class MainActivity : AppCompatActivity() {
         if (comp.temLista) {
             val of = comp.buscarOficial(codigo)
             if (of != null) toast("✔ $codigo" + if (of.descricao.isNotBlank()) " – ${of.descricao}" else "")
-            else toast("⚠ $codigo NÃO consta na lista oficial")
+            else {
+                toast("⚠ $codigo NÃO consta na lista oficial")
+                bipesNaoEncontrado()
+            }
         } else if (!checkContinuo.isChecked) {
             toast("✔ $codigo registrado")
         }
@@ -529,10 +573,10 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
                 resultado.onSuccess { tabela ->
-                    if (tabela.size < 2) {
-                        erro("O arquivo precisa ter uma linha de títulos e pelo menos um item.")
+                    if (tabela.isEmpty()) {
+                        erro("O arquivo está vazio.")
                     } else {
-                        escolherColunaCodigo(tabela)
+                        perguntarCabecalho(tabela)
                     }
                 }.onFailure { e ->
                     erro(e.message ?: "Arquivo inválido. Use .xlsx ou .csv.")
@@ -541,19 +585,50 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    /** O arquivo pode ou não ter uma linha de títulos: o usuário confirma. */
+    private var importSemCabecalho = false
+
+    private fun perguntarCabecalho(bruta: List<List<String>>) {
+        val primeira = bruta[0].mapIndexed { i, v -> "${ImportadorLista.letraColuna(i)}: ${v.take(30)}" }
+            .filter { !it.endsWith(": ") }.take(6).joinToString("\n")
+        val sugestao = ImportadorLista.pareceCabecalho(bruta)
+        fun seguir(temCabecalho: Boolean) {
+            importSemCabecalho = !temCabecalho
+            val tabela = if (temCabecalho) bruta else listOf(ImportadorLista.cabecalhoSintetico(bruta)) + bruta
+            if (tabela.size < 2) {
+                erro("O arquivo não tem nenhum item além da linha de títulos.")
+            } else {
+                escolherColunaCodigo(tabela)
+            }
+        }
+        dialogo()
+            .setTitle("A 1ª linha é título ou item?")
+            .setMessage("O arquivo tem ${bruta.size} linhas. A primeira linha é:\n\n$primeira\n\n" +
+                    "• Se for o nome das colunas (ex.: \"Patrimônio\", \"Descrição\"), toque em TÍTULO – ela não será importada.\n" +
+                    "• Se já for um bem (um número de patrimônio), toque em ITEM – ela será importada.\n\n" +
+                    "Sugestão do app: " + if (sugestao) "TÍTULO" else "ITEM")
+            .setPositiveButton(if (sugestao) "É TÍTULO" else "É ITEM") { _, _ -> seguir(sugestao) }
+            .setNegativeButton(if (sugestao) "É ITEM" else "É TÍTULO") { _, _ -> seguir(!sugestao) }
+            .setNeutralButton("Cancelar", null)
+            .show()
+    }
+
     private fun nomesColunas(tabela: List<List<String>>): List<String> {
         val cab = tabela[0]
         val n = tabela.take(50).maxOf { it.size }
         return (0 until n).map { i ->
-            val titulo = cab.getOrElse(i) { "" }.ifBlank { "(sem título)" }
+            val titulo = if (importSemCabecalho) "" else cab.getOrElse(i) { "" }.ifBlank { "(sem título)" }
             val exemplo = tabela.drop(1).map { it.getOrElse(i) { "" } }.firstOrNull { it.isNotBlank() } ?: ""
-            "${ImportadorLista.letraColuna(i)}: $titulo" + if (exemplo.isNotEmpty()) "  (ex.: ${exemplo.take(25)})" else ""
+            "Coluna ${ImportadorLista.letraColuna(i)}" + (if (titulo.isNotEmpty()) ": $titulo" else "") +
+                    if (exemplo.isNotEmpty()) "  (ex.: ${exemplo.take(25)})" else ""
         }
     }
 
     private fun escolherColunaCodigo(tabela: List<List<String>>) {
         val nomes = nomesColunas(tabela)
-        var escolha = ImportadorLista.sugerirCodigo(tabela[0]).coerceIn(0, nomes.size - 1)
+        val sug = if (importSemCabecalho) ImportadorLista.sugerirCodigoPorConteudo(tabela.drop(1))
+                  else ImportadorLista.sugerirCodigo(tabela[0])
+        var escolha = sug.coerceIn(0, nomes.size - 1)
         dialogo()
             .setTitle("1/3 – Coluna do Nº de patrimônio")
             .setSingleChoiceItems(nomes.toTypedArray(), escolha) { _, i -> escolha = i }
@@ -564,7 +639,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun escolherColunaDescricao(tabela: List<List<String>>, colCodigo: Int) {
         val nomes = listOf("— Nenhuma —") + nomesColunas(tabela)
-        var escolha = ImportadorLista.sugerirDescricao(tabela[0], colCodigo) + 1
+        var escolha = (if (importSemCabecalho) ImportadorLista.sugerirDescricaoPorConteudo(tabela.drop(1), colCodigo)
+                       else ImportadorLista.sugerirDescricao(tabela[0], colCodigo)) + 1
         dialogo()
             .setTitle("2/3 – Coluna da descrição do bem")
             .setSingleChoiceItems(nomes.toTypedArray(), escolha) { _, i -> escolha = i }
@@ -575,7 +651,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun escolherColunaLocal(tabela: List<List<String>>, colCodigo: Int, colDesc: Int) {
         val nomes = listOf("— Nenhuma —") + nomesColunas(tabela)
-        var escolha = ImportadorLista.sugerirLocal(tabela[0], setOf(colCodigo, colDesc)) + 1
+        var escolha = if (importSemCabecalho) 0
+                      else ImportadorLista.sugerirLocal(tabela[0], setOf(colCodigo, colDesc)) + 1
         dialogo()
             .setTitle("3/3 – Coluna do local / setor (opcional)")
             .setSingleChoiceItems(nomes.toTypedArray(), escolha) { _, i -> escolha = i }
@@ -594,13 +671,32 @@ class MainActivity : AppCompatActivity() {
         if (antigos > 0) repo.removerLista(lev.id)      // apaga o arquivo antigo
         repo.salvarLista(lev.id, itens)                 // grava o novo
         oficial = itens
+        dataListaOficial = repo.dataLista(lev.id)
         atualizarTela()
-        val ignorados = tabela.size - 1 - itens.size
+        // Resumo detalhado para conferência com a planilha
+        val dados = tabela.drop(1)
+        val vazias = dados.count { it.getOrElse(colCodigo) { "" }.isBlank() }
+        val contagem = HashMap<String, Int>()
+        dados.map { it.getOrElse(colCodigo) { "" }.trim() }.filter { it.isNotEmpty() }
+            .forEach { val n = normalizarCodigo(it); contagem[n] = (contagem[n] ?: 0) + 1 }
+        val repetidos = contagem.filterValues { it > 1 }
+        val qtdRepetidas = repetidos.values.sumOf { it - 1 }
+        val resumo = buildString {
+            if (antigos > 0) append("Lista antiga ($antigos itens) apagada.\n\n")
+            append("Linhas de itens no arquivo: ${dados.size}")
+            append(if (importSemCabecalho) " (sem linha de título)\n" else " (+1 linha de título, não importada)\n")
+            append("✔ Itens importados: ${itens.size}\n")
+            if (vazias > 0) append("• Linhas sem código (ignoradas): $vazias\n")
+            if (qtdRepetidas > 0) {
+                append("• Códigos repetidos (ignorados): $qtdRepetidas\n   ")
+                append(repetidos.keys.take(5).joinToString(", "))
+                if (repetidos.size > 5) append("…")
+                append('\n')
+            }
+        }
         dialogo()
             .setTitle(if (antigos > 0) "Lista reimportada ✔" else "Lista importada ✔")
-            .setMessage((if (antigos > 0) "Lista antiga ($antigos itens) apagada.\n" else "") +
-                    "${itens.size} itens importados para \"${lev.nome}\"." +
-                    (if (ignorados > 0) "\n$ignorados linhas ignoradas (vazias ou repetidas)." else "") +
+            .setMessage(resumo + "\nLevantamento: \"${lev.nome}\"" +
                     "\n\nAgora é só escanear. Use os filtros Encontrados / Faltando / Não cadastrados para conferir.")
             .setPositiveButton("OK", null)
             .show()
@@ -614,6 +710,7 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Remover") { _, _ ->
                 repo.removerLista(lev.id)
                 oficial = emptyList()
+                dataListaOficial = ""
                 atualizarTela()
             }
             .setNegativeButton("Cancelar", null)
@@ -629,23 +726,68 @@ class MainActivity : AppCompatActivity() {
             .setTitle(if (compartilhar) "Compartilhar como…" else "Salvar cópia como…")
             .setItems(formatos.map { it.rotulo }.toTypedArray()) { _, i ->
                 val f = formatos[i]
-                try {
-                    if (compartilhar) compartilhar(f) else salvarCopia(f)
-                } catch (e: Exception) {
-                    erro("Não foi possível gerar o arquivo: ${e.message}")
+                val gerar = { ord: Ordenacao ->
+                    try {
+                        if (compartilhar) compartilhar(f, ord) else salvarCopia(f, ord)
+                    } catch (e: Exception) {
+                        erro("Não foi possível gerar o arquivo: ${e.message}")
+                    }
                 }
+                if (f == Formato.PDF) escolherOrdenacao(gerar) else gerar(Ordenacao())
             }
             .setNegativeButton("Cancelar", null)
             .show()
     }
 
-    private fun gerarBytes(f: Formato): ByteArray = when (f) {
+    /** Pergunta por qual coluna (e em que sentido) o PDF deve ser ordenado. */
+    private fun escolherOrdenacao(continuar: (Ordenacao) -> Unit) {
+        val campos = CampoOrdem.values()
+        var c1 = campos.getOrElse(prefs.getInt("ord_campo1", 0)) { CampoOrdem.LEITURA }
+        dialogo()
+            .setTitle("Ordenar o PDF por:")
+            .setSingleChoiceItems(campos.map { it.rotulo }.toTypedArray(), c1.ordinal) { _, i -> c1 = campos[i] }
+            .setPositiveButton("Crescente ▲") { _, _ -> segundoCriterio(c1, false, continuar) }
+            .setNegativeButton("Decrescente ▼") { _, _ -> segundoCriterio(c1, true, continuar) }
+            .setNeutralButton("Cancelar", null)
+            .show()
+    }
+
+    private fun segundoCriterio(c1: CampoOrdem, desc: Boolean, continuar: (Ordenacao) -> Unit) {
+        prefs.edit().putInt("ord_campo1", c1.ordinal).putBoolean("ord_desc", desc).apply()
+        if (c1 == CampoOrdem.LEITURA) {       // não há empates: dispensa o 2º critério
+            continuar(Ordenacao(c1, desc, null))
+            return
+        }
+        val opcoes = listOf<CampoOrdem?>(null) + CampoOrdem.values().filter { it != c1 && it != CampoOrdem.LEITURA }
+        val rotulos = opcoes.map { it?.rotulo ?: "— Nenhum —" }.toTypedArray()
+        var c2: CampoOrdem? = null
+        dialogo()
+            .setTitle("Depois ordenar por (opcional):")
+            .setSingleChoiceItems(rotulos, 0) { _, i -> c2 = opcoes[i] }
+            .setPositiveButton("Gerar PDF") { _, _ -> continuar(Ordenacao(c1, desc, c2)) }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    /** Local / Setor para o cabeçalho do PDF: o digitado na tela; se vazio, os locais das leituras. */
+    private fun localDoRelatorio(): String {
+        val digitado = editLocal.text.toString().trim().uppercase()
+        if (digitado.isNotEmpty()) return digitado
+        val locais = leituras.map { it.local.trim() }.filter { it.isNotEmpty() }.distinctBy { it.uppercase() }
+        return when {
+            locais.isEmpty() -> ""
+            locais.size <= 3 -> locais.joinToString(", ")
+            else -> locais.take(3).joinToString(", ") + " e outros"
+        }
+    }
+
+    private fun gerarBytes(f: Formato, ord: Ordenacao = Ordenacao()): ByteArray = when (f) {
         Formato.XLSX -> Exportador.xlsx(lev.nome, comp, Repositorio.agora())
         Formato.CSV -> Exportador.csv(comp).toByteArray(Charsets.UTF_8)
         Formato.TEXTO -> Exportador.texto(lev.nome, comp).toByteArray(Charsets.UTF_8)
         Formato.PDF -> {
             val out = java.io.ByteArrayOutputStream()
-            RelatorioPdf.gerar(lev.nome, comp, Repositorio.agora(), out)
+            RelatorioPdf.gerar(lev.nome, comp, Repositorio.agora(), out, localDoRelatorio(), ord)
             out.toByteArray()
         }
     }
@@ -657,7 +799,7 @@ class MainActivity : AppCompatActivity() {
         return "Patrimonio_${seguro}_$data.${f.ext}"
     }
 
-    private fun compartilhar(f: Formato) {
+    private fun compartilhar(f: Formato, ord: Ordenacao = Ordenacao()) {
         val assunto = "Levantamento de patrimônio – ${lev.nome}"
         if (f == Formato.TEXTO) {
             val i = Intent(Intent.ACTION_SEND).apply {
@@ -671,7 +813,7 @@ class MainActivity : AppCompatActivity() {
         val pasta = File(cacheDir, "exportar").apply { mkdirs() }
         pasta.listFiles()?.forEach { it.delete() }
         val arquivo = File(pasta, nomeArquivo(f))
-        arquivo.writeBytes(gerarBytes(f))
+        arquivo.writeBytes(gerarBytes(f, ord))
         val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", arquivo)
         val resumo = if (comp.temLista)
             "Lidos: ${comp.totalLidos} | Encontrados: ${comp.encontrados} de ${comp.totalOficial} | " +
@@ -688,8 +830,8 @@ class MainActivity : AppCompatActivity() {
         startActivity(Intent.createChooser(i, "Enviar ${f.rotulo} por…"))
     }
 
-    private fun salvarCopia(f: Formato) {
-        bytesPendentes = gerarBytes(f)
+    private fun salvarCopia(f: Formato, ord: Ordenacao = Ordenacao()) {
+        bytesPendentes = gerarBytes(f, ord)
         val nome = nomeArquivo(f)
         when (f) {
             Formato.XLSX -> salvarXlsx.launch(nome)
