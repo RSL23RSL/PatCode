@@ -28,6 +28,8 @@ App Android que lê o código de barras das etiquetas de patrimônio e confere c
    3. Coluna do **local/setor** (opcional)
 5. Pronto. Agora é só escanear.
 
+**Reimportar (trocar a lista):** depois da primeira importação, o botão passa a se chamar **🔄 Reimportar lista oficial**. O app mostra uma tela de confirmação avisando que o arquivo antigo será apagado. Ele só é apagado depois que o novo arquivo for lido e as colunas forem confirmadas; se você cancelar no meio, nada muda. As leituras são mantidas e conferidas com a nova lista. Dá para reimportar quantas vezes precisar.
+
 Você também pode importar depois, pelo botão **Importar lista oficial** ou pelo menu **⋮**. As leituras já feitas são conferidas na hora.
 
 ### Como deve estar a planilha

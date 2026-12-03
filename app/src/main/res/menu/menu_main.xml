@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:id="@+id/menu_levantamentos" android:title="Levantamentos…" />
-    <item android:id="@+id/menu_importar" android:title="Importar lista oficial" />
+    <item android:id="@+id/menu_importar" android:title="Importar / reimportar lista oficial" />
     <item android:id="@+id/menu_remover_lista" android:title="Remover lista oficial" />
     <item android:id="@+id/menu_salvar_copia" android:title="Salvar cópia em… (Excel/PDF/CSV)" />
     <item android:id="@+id/menu_ver_arquivo" android:title="Ver arquivo de leituras" />

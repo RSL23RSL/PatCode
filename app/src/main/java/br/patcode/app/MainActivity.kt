@@ -228,13 +228,15 @@ class MainActivity : AppCompatActivity() {
                     "✖ Faltando: ${comp.faltando.size}   ⚠ Não cadastrados: ${comp.naoCadastrados}"
             progresso.visibility = View.VISIBLE
             progresso.setProgressCompat(comp.percentual(), false)
-            btnImportar.visibility = View.GONE
+            btnImportar.visibility = View.VISIBLE
+            btnImportar.text = "🔄 Reimportar lista oficial"
             scrollFiltros.visibility = View.VISIBLE
         } else {
             txtResumoLista.text = "${comp.totalLidos} itens lidos. Sem lista oficial: importe a lista " +
                     "para conferir o que foi encontrado e o que está faltando."
             progresso.visibility = View.GONE
             btnImportar.visibility = View.VISIBLE
+            btnImportar.text = "Importar lista oficial"
             scrollFiltros.visibility = View.GONE
             if (filtro != Filtro.LIDOS) chipLidos.isChecked = true
             filtro = Filtro.LIDOS
@@ -495,10 +497,15 @@ class MainActivity : AppCompatActivity() {
     private fun importarLista() {
         if (oficial.isNotEmpty()) {
             dialogo()
-                .setTitle("Substituir lista oficial?")
-                .setMessage("Este levantamento já tem uma lista com ${oficial.size} itens. " +
-                        "A nova lista vai substituí-la. As leituras feitas são mantidas.")
-                .setPositiveButton("Escolher arquivo") { _, _ -> abrirSeletor() }
+                .setTitle("⚠ Reimportar lista oficial")
+                .setMessage("Este levantamento já tem uma lista oficial com ${oficial.size} itens.\n\n" +
+                        "Ao continuar, o ARQUIVO ANTIGO SERÁ APAGADO e substituído pelo novo arquivo " +
+                        "que você escolher.\n\n" +
+                        "• O antigo só é apagado depois que o novo for lido e as colunas confirmadas. " +
+                        "Se você cancelar no meio, nada muda.\n" +
+                        "• As leituras já feitas são mantidas e conferidas com a nova lista.\n\n" +
+                        "Deseja apagar a lista antiga e importar a nova?")
+                .setPositiveButton("Sim, apagar e importar") { _, _ -> abrirSeletor() }
                 .setNegativeButton("Cancelar", null)
                 .show()
         } else {
@@ -583,13 +590,16 @@ class MainActivity : AppCompatActivity() {
             erro("Nenhum código encontrado na coluna escolhida.")
             return
         }
-        repo.salvarLista(lev.id, itens)
+        val antigos = oficial.size
+        if (antigos > 0) repo.removerLista(lev.id)      // apaga o arquivo antigo
+        repo.salvarLista(lev.id, itens)                 // grava o novo
         oficial = itens
         atualizarTela()
         val ignorados = tabela.size - 1 - itens.size
         dialogo()
-            .setTitle("Lista importada ✔")
-            .setMessage("${itens.size} itens importados para \"${lev.nome}\"." +
+            .setTitle(if (antigos > 0) "Lista reimportada ✔" else "Lista importada ✔")
+            .setMessage((if (antigos > 0) "Lista antiga ($antigos itens) apagada.\n" else "") +
+                    "${itens.size} itens importados para \"${lev.nome}\"." +
                     (if (ignorados > 0) "\n$ignorados linhas ignoradas (vazias ou repetidas)." else "") +
                     "\n\nAgora é só escanear. Use os filtros Encontrados / Faltando / Não cadastrados para conferir.")
             .setPositiveButton("OK", null)

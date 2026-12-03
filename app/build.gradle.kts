@@ -11,8 +11,8 @@ android {
         applicationId = "br.patcode.app"
         minSdk = 24          // Android 7.0 ou superior
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "2.1"
     }
 
     buildTypes {
