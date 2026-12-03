@@ -12,6 +12,8 @@ import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
 import android.text.TextWatcher
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
@@ -22,6 +24,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -263,7 +266,7 @@ class MainActivity : AppCompatActivity() {
         supportActionBar?.subtitle = null
 
         if (comp.temLista) {
-            val importadaEm = if (dataListaOficial.isNotBlank()) " – importada em ${dataListaOficial.take(16)}" else ""
+            val importadaEm = if (dataListaOficial.isNotBlank()) " – em ${dataListaOficial.take(16)}" else ""
             txtResumoLista.text = "Lista oficial: ${comp.totalOficial} itens$importadaEm\n" +
                     "✔ Encontrados: ${comp.encontrados} (${comp.percentual()}%)   " +
                     "✖ Faltando: ${comp.faltando.size}   ⚠ Não cadastrados: ${comp.naoCadastrados}"
@@ -311,7 +314,7 @@ class MainActivity : AppCompatActivity() {
         txtVazio.visibility = if (visiveis.isEmpty()) View.VISIBLE else View.GONE
         txtVazio.text = when {
             leituras.isEmpty() && filtro != Filtro.FALTANDO ->
-                "Nenhuma etiqueta lida ainda.\nToque em ESCANEAR ETIQUETA para começar."
+                "Nenhuma etiqueta lida ainda.\nToque em 📷 para começar."
             filtro == Filtro.FALTANDO && local == null && termo.isEmpty() -> "🎉 Nenhum item faltando!"
             else -> "Nenhum item corresponde ao filtro."
         }
@@ -913,7 +916,7 @@ class MainActivity : AppCompatActivity() {
                         "toque em \"Importar lista oficial\" e escolha a planilha (.xlsx) ou .csv. " +
                         "Indique a coluna do nº de patrimônio, da descrição e do local.\n\n" +
                         "3. LOCAL – digite a sala/setor onde você está. Ele é gravado em cada leitura.\n\n" +
-                        "4. ESCANEAR – leia as etiquetas. O app avisa se o item não consta na lista.\n\n" +
+                        "4. ESCANEAR – toque no botão 📷 e leia as etiquetas. O app avisa se o item não consta na lista.\n\n" +
                         "5. CONFERIR – use os filtros Encontrados, Faltando e Não cadastrados, " +
                         "a busca e o filtro por local.\n\n" +
                         "6. COMPARTILHAR – envie em Excel, PDF, CSV ou texto por e-mail ou WhatsApp."
@@ -932,7 +935,47 @@ class MainActivity : AppCompatActivity() {
         addView(v)
     }
 
-    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    /**
+     * Mensagem informativa na PARTE SUPERIOR da tela.
+     * Verde = encontrado/registrado, vermelho = não consta na lista, laranja = atenção.
+     * Aparece também por cima da câmera (leitura contínua).
+     */
+    private var avisoAtual: Toast? = null
+
+    @Suppress("DEPRECATION")
+    private fun toast(msg: String) {
+        val corFundo = when {
+            msg.startsWith("✔") -> R.color.verde
+            msg.contains("NÃO consta") -> R.color.vermelho
+            msg.startsWith("⚠") -> R.color.laranja
+            else -> R.color.preto
+        }
+        val dp = resources.displayMetrics.density
+        try {
+            val texto = TextView(this).apply {
+                text = msg
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.branco))
+                textSize = 16f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding((18 * dp).toInt(), (12 * dp).toInt(), (18 * dp).toInt(), (12 * dp).toInt())
+                background = GradientDrawable().apply {
+                    cornerRadius = 14 * dp
+                    setColor(ContextCompat.getColor(this@MainActivity, corFundo))
+                }
+                maxWidth = (resources.displayMetrics.widthPixels * 0.92).toInt()
+            }
+            avisoAtual?.cancel()
+            avisoAtual = Toast(applicationContext).apply {
+                view = texto
+                duration = Toast.LENGTH_SHORT
+                setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL, 0, (64 * dp).toInt())
+                show()
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()   // plano B: aviso padrão
+        }
+    }
 
     private fun erro(msg: String) {
         dialogo().setTitle("Atenção").setMessage(msg).setPositiveButton("OK", null).show()

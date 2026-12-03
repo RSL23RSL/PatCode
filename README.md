@@ -26,7 +26,7 @@ App Android que lê o código de barras das etiquetas de patrimônio e confere c
    1. Coluna do **nº de patrimônio** (obrigatória)
    2. Coluna da **descrição do bem** (opcional)
    3. Coluna do **local/setor** (opcional)
-5. Pronto. Agora é só escanear. O quadro da lista mostra "Lista oficial: N itens – importada em dd/mm/aaaa hh:mm".
+5. Pronto. Agora é só escanear. O quadro da lista mostra "Lista oficial: N itens – em dd/mm/aaaa hh:mm".
 
 **Reimportar (trocar a lista):** depois da primeira importação, o botão passa a se chamar **🔄 Reimportar lista oficial**. O app mostra uma tela de confirmação avisando que o arquivo antigo será apagado. Ele só é apagado depois que o novo arquivo for lido e as colunas forem confirmadas; se você cancelar no meio, nada muda. As leituras são mantidas e conferidas com a nova lista. Dá para reimportar quantas vezes precisar.
 
@@ -45,8 +45,9 @@ Você também pode importar depois, pelo botão **Importar lista oficial** ou pe
 ## Uso no dia a dia
 
 1. Digite o **Local / Setor** onde você está (ex.: "SALA 12"). O texto fica sempre em maiúsculas.
-2. Toque em **ESCANEAR ETIQUETA**. Com **Leitura contínua** ligada, a câmera reabre sozinha após cada leitura.
-3. Se o item lido **não constar na lista oficial**, o app avisa com 3 bipes, 1 segundo de pausa e mais 3 bipes. O som segue o volume de mídia do celular.
+2. Toque no botão **📷** (ao lado de "Lanterna"). Com **Leitura contínua** ligada, a câmera reabre sozinha após cada leitura.
+3. Após cada leitura, a mensagem aparece na **parte superior da tela**: verde quando o item foi encontrado ou registrado, vermelha quando não consta na lista, laranja para avisos.
+3a. Se o item lido **não constar na lista oficial**, o app avisa com 3 bipes, 1 segundo de pausa e mais 3 bipes. O som segue o volume de mídia do celular.
 4. Acompanhe os contadores **Encontrados / Faltando / Não cadastrados**.
 5. No fim, toque em **Compartilhar**, escolha **Excel**, **PDF**, **CSV** ou **Texto** e depois o WhatsApp, Gmail, Outlook etc. No **PDF**, o app pergunta a ordenação: a coluna principal (Ordem de leitura, Código, Descrição, Local / Setor, Situação ou Data/hora), o sentido (crescente ▲ ou decrescente ▼) e, se quiser, uma segunda coluna de desempate. O cabeçalho do PDF mostra o Local / Setor digitado e a ordenação usada.
 
