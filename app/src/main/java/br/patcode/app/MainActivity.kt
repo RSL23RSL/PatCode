@@ -311,7 +311,7 @@ class MainActivity : AppCompatActivity() {
         txtVazio.visibility = if (visiveis.isEmpty()) View.VISIBLE else View.GONE
         txtVazio.text = when {
             leituras.isEmpty() && filtro != Filtro.FALTANDO ->
-                "Nenhuma etiqueta lida ainda.\nToque em ESCANEAR ETIQUETA para começar."
+                "Nenhuma etiqueta lida ainda.\nToque no botão 📷 para começar."
             filtro == Filtro.FALTANDO && local == null && termo.isEmpty() -> "🎉 Nenhum item faltando!"
             else -> "Nenhum item corresponde ao filtro."
         }
@@ -446,7 +446,8 @@ class MainActivity : AppCompatActivity() {
             if (linha.descricao.isNotBlank()) append(linha.descricao).append('\n')
             append("Situação: ").append(linha.situacao.rotulo).append('\n')
             append(leitura.dataHora).append('\n')
-            append("Local: ").append(leitura.local.ifBlank { "—" }).append('\n')
+            if (linha.localOficial.isNotBlank()) append("Divisão/Seção (lista): ").append(linha.localOficial).append('\n')
+            append("Local digitado: ").append(leitura.local.ifBlank { "—" }).append('\n')
             append("Formato: ").append(leitura.formato)
         }
         dialogo()
@@ -729,7 +730,11 @@ class MainActivity : AppCompatActivity() {
     private fun concluirImportacaoBase(base: ImportadorLista.BasePreparada) {
         val t = base.tabela                 // Divisão, Seção, Tombamento, Orgão, Patrimônio, Descrição
         // Código = Tombamento (único); o Patrimônio (6 dígitos) também é aceito na leitura.
-        val itens = ImportadorLista.montarItens(t, 2, 5, 1, 4)
+        // Local do bem = Divisão/Seção (ex.: DGI/SGTIC), mostrado abaixo de cada item lido.
+        val comLocal = t.mapIndexed { i, r ->
+            r + (if (i == 0) "Local" else listOf(r[0], r[1]).filter { it.isNotBlank() }.joinToString("/"))
+        }
+        val itens = ImportadorLista.montarItens(comLocal, 2, 5, 6, 4)
         val antigos = oficial.size
         if (antigos > 0) repo.removerLista(lev.id)      // apaga a lista antiga
         repo.salvarLista(lev.id, itens)
@@ -1030,7 +1035,7 @@ class MainActivity : AppCompatActivity() {
                         "mesmo com o cabeçalho da PCDF; no fim, toque em VER DADOS IMPORTADOS para conferir. " +
                         "Com outros títulos, indique as colunas.\n\n" +
                         "3. LOCAL – digite a sala/setor onde você está. Ele é gravado em cada leitura.\n\n" +
-                        "4. ESCANEAR – leia as etiquetas. O app avisa se o item não consta na lista.\n\n" +
+                        "4. ESCANEAR – toque no botão 📷 (ao lado de Lanterna) e leia as etiquetas. O app avisa se o item não consta na lista.\n\n" +
                         "5. CONFERIR – use os filtros Encontrados, Faltando e Não cadastrados, " +
                         "a busca e o filtro por local.\n\n" +
                         "6. COMPARTILHAR – envie em Excel, PDF, CSV ou texto por e-mail ou WhatsApp."

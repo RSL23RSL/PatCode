@@ -49,6 +49,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:gravity="center_vertical"
         android:orientation="horizontal">
         <com.google.android.material.checkbox.MaterialCheckBox
             android:id="@+id/checkContinuo"
@@ -58,19 +59,25 @@
             android:text="Leitura contínua" />
         <com.google.android.material.checkbox.MaterialCheckBox
             android:id="@+id/checkLanterna"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
             android:text="Lanterna" />
+        <!-- Botão de escanear: só o ícone, logo após "Lanterna" -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnEscanear"
+            style="@style/PatCode.Botao"
+            android:layout_width="64dp"
+            android:layout_height="52dp"
+            android:layout_marginStart="8dp"
+            android:contentDescription="Escanear etiqueta"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:paddingStart="0dp"
+            android:paddingEnd="0dp"
+            android:text="📷"
+            android:textSize="22sp" />
     </LinearLayout>
-
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/btnEscanear"
-        style="@style/PatCode.Botao"
-        android:layout_width="match_parent"
-        android:layout_height="64dp"
-        android:text="📷  ESCANEAR ETIQUETA"
-        android:textSize="18sp" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -229,7 +236,7 @@
         android:alpha="0.6"
         android:gravity="center"
         android:padding="20dp"
-        android:text="Nenhuma etiqueta lida ainda.\nToque em ESCANEAR ETIQUETA para começar." />
+        android:text="Nenhuma etiqueta lida ainda.\nToque no botão 📷 para começar." />
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/lista"

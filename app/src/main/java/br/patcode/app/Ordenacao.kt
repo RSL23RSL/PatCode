@@ -10,7 +10,8 @@ enum class CampoOrdem(val rotulo: String) {
     DESCRICAO("Descrição"),
     LOCAL("Local / Setor"),
     SITUACAO("Situação"),
-    DATA("Data/hora")
+    DATA("Data/hora"),
+    DIVISAO_SECAO("Divisão/Seção")      // no fim: a escolha salva nas preferências continua valendo
 }
 
 /** 1º critério (crescente ou decrescente) e um 2º critério opcional (sempre crescente). */
@@ -59,6 +60,7 @@ object Ordenador {
         CampoOrdem.LOCAL -> l.local
         CampoOrdem.SITUACAO -> l.situacao.rotulo
         CampoOrdem.DATA -> chaveData(l.dataHora)
+        CampoOrdem.DIVISAO_SECAO -> l.localOficial
     }
 
     /** Compara por um campo; valores vazios ficam sempre no fim, em qualquer sentido. */

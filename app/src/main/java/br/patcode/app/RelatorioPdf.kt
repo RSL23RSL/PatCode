@@ -72,7 +72,7 @@ object RelatorioPdf {
         return "$t…"
     }
 
-    private fun tabela(e: Escritor, colunas: List<Coluna>, linhas: List<List<String>>, cores: List<Int?>) {
+    private fun tabela(e: Escritor, colunas: List<Coluna>, linhas: List<List<String>>, cores: List<Int?>, colCor: Int) {
         fun cabecalho() {
             e.garantir(ALT_LINHA * 2)
             e.fundo.color = DOURADO
@@ -93,7 +93,7 @@ object RelatorioPdf {
             }
             var x = MARGEM + 3f
             colunas.forEachIndexed { ci, c ->
-                val cor = if (ci == 4) cores.getOrNull(i) else null
+                val cor = if (ci == colCor) cores.getOrNull(i) else null
                 val p = if (cor != null) Paint(e.negrito).apply { color = cor } else e.normal
                 e.canvas.drawText(cortar(l.getOrElse(ci) { "" }, p, c.largura - 6f), x, e.y + 11.5f, p)
                 x += c.largura
@@ -158,14 +158,14 @@ object RelatorioPdf {
             e.canvas.drawText("Itens lidos", MARGEM, e.y, e.subtitulo)
             e.y += 8f
             val colLidos = listOf(
-                Coluna("Nº", 26f), Coluna("Código", 84f), Coluna("Descrição", 158f),
-                Coluna("Local", 92f), Coluna("Situação", 76f), Coluna("Data/hora", 87f)
+                Coluna("Nº", 22f), Coluna("Código", 70f), Coluna("Descrição", 125f),
+                Coluna("Divisão/Seção", 82f), Coluna("Local", 70f), Coluna("Situação", 66f), Coluna("Data/hora", 88f)
             )
             val lidas = Ordenador.ordenar(comp.linhasLidas.asReversed(), ord)
             tabela(
                 e, colLidos,
                 lidas.mapIndexed { i, l ->
-                    listOf((i + 1).toString(), l.codigo, l.descricao.ifBlank { l.observacao }, l.local,
+                    listOf((i + 1).toString(), l.codigo, l.descricao.ifBlank { l.observacao }, l.localOficial, l.local,
                         l.situacao.rotulo, l.dataHora.take(16))
                 },
                 lidas.map {
@@ -174,7 +174,8 @@ object RelatorioPdf {
                         Situacao.NAO_CADASTRADO -> LARANJA
                         else -> null
                     }
-                }
+                },
+                colCor = 5
             )
 
             if (comp.temLista) {
@@ -184,14 +185,15 @@ object RelatorioPdf {
                 e.y += 8f
                 val colFalt = listOf(
                     Coluna("Nº", 26f), Coluna("Código", 84f), Coluna("Descrição", 220f),
-                    Coluna("Local (lista oficial)", 120f), Coluna("Situação", 73f)
+                    Coluna("Divisão/Seção", 120f), Coluna("Situação", 73f)
                 )
                 tabela(
                     e, colFalt,
                     faltando.mapIndexed { i, l ->
                         listOf((i + 1).toString(), l.codigo, l.descricao, l.local, "Faltando")
                     },
-                    faltando.map { VERMELHO }
+                    faltando.map { VERMELHO },
+                    colCor = 4
                 )
             }
             e.finalizar()

@@ -52,7 +52,7 @@ class ItensAdapter(
         val det = if (l.situacao == Situacao.FALTANDO)
             listOf(if (l.local.isNotBlank()) "Local oficial: ${l.local}" else "", "toque para marcar como encontrado")
         else
-            listOf(l.dataHora, l.local, l.formato)
+            listOf(l.dataHora, l.localOficial.ifBlank { l.local }, l.formato)   // local da lista: Divisão/Seção
         h.detalhes.text = det.filter { it.isNotBlank() }.joinToString("  ·  ")
 
         h.obs.text = l.observacao

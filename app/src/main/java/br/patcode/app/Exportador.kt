@@ -11,9 +11,10 @@ object Exportador {
 
     fun csv(comp: Comparacao): String {
         val linhas = (comp.linhasLidas + comp.faltando).map {
-            listOf(it.codigo, it.descricao, it.situacao.rotulo, it.local, it.dataHora, it.formato, it.observacao)
+            val local = if (it.situacao == Situacao.FALTANDO) "" else it.local     // local digitado na leitura
+            listOf(it.codigo, it.descricao, it.situacao.rotulo, it.localOficial, local, it.dataHora, it.formato, it.observacao)
         }
-        return Csv.gerar(listOf("Codigo", "Descricao", "Situacao", "Local", "DataHora", "Formato", "Observacao"), linhas)
+        return Csv.gerar(listOf("Codigo", "Descricao", "Situacao", "DivisaoSecao", "Local", "DataHora", "Formato", "Observacao"), linhas)
     }
 
     // ---------------- Texto (WhatsApp / e-mail) ----------------
@@ -33,7 +34,8 @@ object Exportador {
             sb.append(n + 1).append(". ").append(l.codigo)
             if (l.descricao.isNotBlank()) sb.append(" – ").append(l.descricao)
             if (comp.temLista && l.situacao == Situacao.NAO_CADASTRADO) sb.append(" ⚠ não cadastrado")
-            if (l.local.isNotBlank()) sb.append(" | ").append(l.local)
+            if (l.localOficial.isNotBlank()) sb.append(" | ").append(l.localOficial)
+            if (l.local.isNotBlank()) sb.append(" | Local: ").append(l.local)
             if (l.observacao.isNotBlank()) sb.append(" | ").append(l.observacao)
             sb.append('\n')
         }
@@ -70,17 +72,17 @@ object Exportador {
         }
         abas.add(Aba("Resumo", listOf(28, 45), resumo))
 
-        val cabLidos = listOf("Nº", "Código", "Descrição", "Situação", "Local", "Data/Hora", "Formato", "Observação")
+        val cabLidos = listOf("Nº", "Código", "Descrição", "Situação", "Divisão/Seção", "Local", "Data/Hora", "Formato", "Observação")
         val lidos = ArrayList<List<Any>>()
         lidos.add(cabLidos)
         comp.linhasLidas.asReversed().forEachIndexed { i, l ->
-            lidos.add(listOf(i + 1, l.codigo, l.descricao, l.situacao.rotulo, l.local, l.dataHora, l.formato, l.observacao))
+            lidos.add(listOf(i + 1, l.codigo, l.descricao, l.situacao.rotulo, l.localOficial, l.local, l.dataHora, l.formato, l.observacao))
         }
-        abas.add(Aba("Lidos", listOf(6, 18, 40, 16, 24, 20, 14, 30), lidos))
+        abas.add(Aba("Lidos", listOf(6, 18, 40, 16, 22, 18, 20, 14, 30), lidos))
 
         if (comp.temLista) {
             val falt = ArrayList<List<Any>>()
-            falt.add(listOf("Nº", "Código", "Descrição", "Local (lista oficial)"))
+            falt.add(listOf("Nº", "Código", "Descrição", "Divisão/Seção (lista oficial)"))
             comp.faltando.forEachIndexed { i, l -> falt.add(listOf(i + 1, l.codigo, l.descricao, l.local)) }
             abas.add(Aba("Faltando", listOf(6, 18, 45, 28), falt))
 

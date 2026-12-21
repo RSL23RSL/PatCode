@@ -2,6 +2,16 @@
 
 App Android que lê o código de barras das etiquetas de patrimônio e confere com a lista oficial. Ele mostra o que foi encontrado, o que está faltando e o que não está cadastrado. Os relatórios saem em Excel, PDF, CSV ou texto e podem ser enviados por e-mail ou WhatsApp.
 
+## Novidades da versão 2.9
+
+- **Divisão/Seção nos relatórios:** Excel, PDF, CSV e texto agora trazem a coluna **Divisão/Seção** da lista oficial, ao lado do **Local** digitado na leitura. O PDF também pode ser ordenado por Divisão/Seção.
+
+## Novidades da versão 2.8
+
+- **Botão de escanear menor:** agora mostra só o ícone 📷 e fica logo após "Lanterna".
+- **Local de cada item lido:** abaixo do item encontrado, depois da data e hora, aparece **Divisão/Seção** da lista oficial (ex.: `DGI/SGTIC`). Para itens não cadastrados, continua aparecendo o local digitado. O local digitado segue gravado na leitura e nos relatórios. Ao tocar no item, os dois aparecem.
+- Listas importadas antes da 2.8: use **Reimportar lista oficial** uma vez para aparecer Divisão/Seção.
+
 ## Novidades da versão 2.7
 
 - **Limpeza automática da planilha:** ao importar a lista oficial, o app aceita a planilha da PCDF do jeito que ela vem, sem tratar antes, e faz sozinho:
@@ -65,10 +75,10 @@ Você também pode importar depois, pelo botão **Importar lista oficial** ou pe
 ## Uso no dia a dia
 
 1. Digite o **Local / Setor** onde você está (ex.: "SALA 12"). O texto fica sempre em maiúsculas.
-2. Toque em **ESCANEAR ETIQUETA**. Com **Leitura contínua** ligada, a câmera reabre sozinha após cada leitura.
+2. Toque no botão **📷** (ao lado de "Lanterna"). Com **Leitura contínua** ligada, a câmera reabre sozinha após cada leitura.
 3. Se o item lido **não constar na lista oficial**, o app avisa com 3 bipes, 1 segundo de pausa e mais 3 bipes. O som segue o volume de mídia do celular.
 4. Acompanhe os contadores **Encontrados / Faltando / Não cadastrados**.
-5. No fim, toque em **Compartilhar**, escolha **Excel**, **PDF**, **CSV** ou **Texto** e depois o WhatsApp, Gmail, Outlook etc. No **PDF**, o app pergunta a ordenação: a coluna principal (Ordem de leitura, Código, Descrição, Local / Setor, Situação ou Data/hora), o sentido (crescente ▲ ou decrescente ▼) e, se quiser, uma segunda coluna de desempate. O cabeçalho do PDF mostra o Local / Setor digitado e a ordenação usada.
+5. No fim, toque em **Compartilhar**, escolha **Excel**, **PDF**, **CSV** ou **Texto** e depois o WhatsApp, Gmail, Outlook etc. No **PDF**, o app pergunta a ordenação: a coluna principal (Ordem de leitura, Código, Descrição, Local / Setor, Situação, Data/hora ou Divisão/Seção), o sentido (crescente ▲ ou decrescente ▼) e, se quiser, uma segunda coluna de desempate. O cabeçalho do PDF mostra o Local / Setor digitado e a ordenação usada.
 
 ---
 

@@ -11,8 +11,8 @@ android {
         applicationId = "br.patcode.app"
         minSdk = 24          // Android 7.0 ou superior
         targetSdk = 34
-        versionCode = 9
-        versionName = "2.7"
+        versionCode = 11
+        versionName = "2.9"
     }
 
     // Chave fixa: todo APK sai com a mesma assinatura, e o Android aceita atualizar por cima.

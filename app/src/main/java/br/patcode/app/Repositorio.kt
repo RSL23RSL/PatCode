@@ -46,7 +46,9 @@ data class Linha(
     val formato: String,
     val observacao: String,
     val situacao: Situacao,
-    val leitura: ItemPatrimonio?
+    val leitura: ItemPatrimonio?,
+    /** Local do bem na lista oficial (Divisão/Seção); vazio se não estiver na lista. */
+    val localOficial: String = ""
 )
 
 /**
@@ -113,13 +115,14 @@ class Comparacao(leiturasCronologicas: List<ItemPatrimonio>, oficial: List<ItemO
                     formato = l.formato,
                     observacao = l.observacao,
                     situacao = sit,
-                    leitura = l
+                    leitura = l,
+                    localOficial = of?.local ?: ""
                 )
             )
         }
         linhasLidas = lidas
         faltando = mapaOficial.filterKeys { it !in lidosNorm }.values.map {
-            Linha(it.codigo, it.descricao, it.local, "", "", "", Situacao.FALTANDO, null)
+            Linha(it.codigo, it.descricao, it.local, "", "", "", Situacao.FALTANDO, null, it.local)
         }
         totalLidos = leiturasCronologicas.size
         totalOficial = mapaOficial.size
