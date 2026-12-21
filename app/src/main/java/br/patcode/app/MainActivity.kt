@@ -264,9 +264,7 @@ class MainActivity : AppCompatActivity() {
 
         if (comp.temLista) {
             val importadaEm = if (dataListaOficial.isNotBlank()) " – importada em ${dataListaOficial.take(16)}" else ""
-            txtResumoLista.text = "Lista oficial: ${comp.totalOficial} itens$importadaEm\n" +
-                    "✔ Encontrados: ${comp.encontrados} (${comp.percentual()}%)   " +
-                    "✖ Faltando: ${comp.faltando.size}   ⚠ Não cadastrados: ${comp.naoCadastrados}"
+            txtResumoLista.text = "Lista oficial: ${comp.totalOficial} itens$importadaEm"
             progresso.visibility = View.VISIBLE
             progresso.setProgressCompat(comp.percentual(), false)
             btnImportar.visibility = View.VISIBLE
@@ -282,10 +280,14 @@ class MainActivity : AppCompatActivity() {
             if (filtro != Filtro.LIDOS) chipLidos.isChecked = true
             filtro = Filtro.LIDOS
         }
-        chipLidos.text = "Lidos (${comp.totalLidos})"
-        chipEncontrados.text = "Encontrados (${comp.encontrados})"
-        chipFaltando.text = "Faltando (${comp.faltando.size})"
-        chipNaoCadastrados.text = "Não cadastrados (${comp.naoCadastrados})"
+        // Lidos, Encontrados e Faltando: % da lista oficial. Não cadastrados: % dos itens lidos.
+        fun pct(n: Int, base: Int) = if (base == 0) 0 else Math.round(n * 100.0 / base).toInt()
+        val pEncontrados = comp.percentual()                      // o mesmo da barra de progresso
+        val pFaltando = if (comp.totalOficial == 0) 0 else 100 - pEncontrados
+        chipLidos.text = "Lidos: ${comp.totalLidos} (${pct(comp.totalLidos, comp.totalOficial)}%)"
+        chipEncontrados.text = "Encontrados: ${comp.encontrados} ($pEncontrados%)"
+        chipFaltando.text = "Faltando: ${comp.faltando.size} ($pFaltando%)"
+        chipNaoCadastrados.text = "Não cadastrados: ${comp.naoCadastrados} (${pct(comp.naoCadastrados, comp.encontrados + comp.naoCadastrados)}%)"
         aplicarFiltros()
     }
 
@@ -347,7 +349,7 @@ class MainActivity : AppCompatActivity() {
             else -> "Aponte para o código de barras da etiqueta"
         }
         val opcoes = ScanOptions().apply {
-            setDesiredBarcodeFormats(ScanOptions.ALL_CODE_TYPES)
+            setDesiredBarcodeFormats(ScanOptions.CODE_128)      // só o formato das etiquetas: evita leituras falsas
             setPrompt(dica)
             setBeepEnabled(true)
             setOrientationLocked(true)
@@ -361,11 +363,17 @@ class MainActivity : AppCompatActivity() {
         val codigo = bruto.trim()
         if (codigo.isEmpty()) return
         val continuo = vindoDaCamera && checkContinuo.isChecked
+        // Etiqueta de patrimônio só tem números (com ou sem pontos): outra coisa é leitura falsa.
+        if (vindoDaCamera && !codigoValido(codigo)) {
+            avisoTopo("⚠ Leitura inválida ignorada")
+            lerNovamente()
+            return
+        }
         val chave = comp.chave(codigo)
 
         if (leituras.any { comp.chave(it.codigo) == chave }) {
             if (continuo) {
-                toast("⚠ $codigo já foi lido – ignorado")
+                avisoTopo("⚠ $codigo já foi lido – ignorado")
                 lerNovamente()
             } else {
                 dialogo()
@@ -381,6 +389,8 @@ class MainActivity : AppCompatActivity() {
         if (continuo) lerNovamente()
     }
 
+    private fun codigoValido(c: String) = c.any { it in '0'..'9' } && c.all { it in '0'..'9' || it in "./- " }
+
     private fun lerNovamente() {
         Handler(Looper.getMainLooper()).postDelayed({ iniciarLeitura() }, 500)
     }
@@ -394,13 +404,13 @@ class MainActivity : AppCompatActivity() {
 
         if (comp.temLista) {
             val of = comp.buscarOficial(codigo)
-            if (of != null) toast("✔ $codigo" + if (of.descricao.isNotBlank()) " – ${of.descricao}" else "")
+            if (of != null) avisoTopo("✔ $codigo" + if (of.descricao.isNotBlank()) " – ${of.descricao}" else "")
             else {
-                toast("⚠ $codigo NÃO consta na lista oficial")
+                avisoTopo("⚠ $codigo NÃO consta na lista oficial")
                 bipesNaoEncontrado()
             }
         } else if (!checkContinuo.isChecked) {
-            toast("✔ $codigo registrado")
+            avisoTopo("✔ $codigo registrado")
         }
     }
 
@@ -1055,6 +1065,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+
+    /** Mensagem da leitura no TOPO da tela (aparece também por cima da câmera na leitura contínua). */
+    private fun avisoTopo(msg: String) {
+        val d = resources.displayMetrics.density
+        val texto = TextView(this).apply {
+            text = msg
+            setTextColor(android.graphics.Color.WHITE)
+            textSize = 15f
+            setPadding((16 * d).toInt(), (10 * d).toInt(), (16 * d).toInt(), (10 * d).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 24 * d
+                setColor(android.graphics.Color.argb(235, 50, 50, 50))
+            }
+        }
+        @Suppress("DEPRECATION")
+        Toast(applicationContext).apply {
+            duration = Toast.LENGTH_SHORT
+            view = texto
+            setGravity(android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL, 0, (64 * d).toInt())
+        }.show()
+    }
 
     private fun erro(msg: String) {
         dialogo().setTitle("Atenção").setMessage(msg).setPositiveButton("OK", null).show()

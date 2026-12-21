@@ -2,6 +2,16 @@
 
 App Android que lê o código de barras das etiquetas de patrimônio e confere com a lista oficial. Ele mostra o que foi encontrado, o que está faltando e o que não está cadastrado. Os relatórios saem em Excel, PDF, CSV ou texto e podem ser enviados por e-mail ou WhatsApp.
 
+## Novidades da versão 2.11
+
+- **Fim das leituras falsas:** a câmera agora lê só códigos **Code 128**, o formato das etiquetas de patrimônio. Leituras que não sejam só números (com ou sem pontos) são descartadas, aparece "Leitura inválida ignorada" no topo e a câmera reabre. Códigos digitados à mão não passam por esse filtro.
+
+## Novidades da versão 2.10
+
+- **Mensagem da leitura no topo da tela:** o aviso que aparece após cada leitura (encontrado, não consta na lista, já lido) agora surge no alto da tela, e não mais embaixo.
+- **Quadro da lista oficial mais limpo:** mostra só "Lista oficial: N itens – importada em …". Os totais ficam nos botões de filtro.
+- **Percentuais nos botões:** `Lidos: x (x%)`, `Encontrados: x (x%)`, `Faltando: x (x%)` e `Não cadastrados: x (x%)`. Lidos, Encontrados e Faltando são calculados sobre o total da lista oficial; Não cadastrados, sobre os itens lidos.
+
 ## Novidades da versão 2.9
 
 - **Divisão/Seção nos relatórios:** Excel, PDF, CSV e texto agora trazem a coluna **Divisão/Seção** da lista oficial, ao lado do **Local** digitado na leitura. O PDF também pode ser ordenado por Divisão/Seção.
