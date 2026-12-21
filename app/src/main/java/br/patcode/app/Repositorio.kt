@@ -18,7 +18,9 @@ data class ItemPatrimonio(
 data class ItemOficial(
     val codigo: String,
     val descricao: String,
-    val local: String
+    val local: String,
+    /** Outro número do mesmo bem (ex.: tombamento completo). A etiqueta pode trazer qualquer um dos dois. */
+    val alternativo: String = ""
 )
 
 /** Um levantamento (inventário) – ex.: "Prédio A – 2026". */
@@ -56,11 +58,20 @@ fun normalizarCodigo(bruto: String): String {
     return if (t.isNotEmpty() && t.all { it in '0'..'9' }) t.trimStart('0').ifEmpty { "0" } else t
 }
 
+/** "05100.003.982" → "5100003982". Devolve "" se o código tiver algo além de números e pontuação. */
+fun somenteNumeros(bruto: String): String {
+    val t = bruto.trim()
+    if (t.none { it in '0'..'9' } || t.any { it !in '0'..'9' && it !in "./- " }) return ""
+    return normalizarCodigo(t.filter { it in '0'..'9' })
+}
+
 /** Compara as leituras com a lista oficial. */
 class Comparacao(leiturasCronologicas: List<ItemPatrimonio>, oficial: List<ItemOficial>) {
 
     val temLista: Boolean = oficial.isNotEmpty()
     private val mapaOficial = LinkedHashMap<String, ItemOficial>()
+    /** Número alternativo → chave em [mapaOficial]. */
+    private val alternativos = HashMap<String, String>()
 
     /** Leituras, da mais recente para a mais antiga. */
     val linhasLidas: List<Linha>
@@ -77,10 +88,15 @@ class Comparacao(leiturasCronologicas: List<ItemPatrimonio>, oficial: List<ItemO
             val n = normalizarCodigo(o.codigo)
             if (n.isNotEmpty() && !mapaOficial.containsKey(n)) mapaOficial[n] = o
         }
+        for ((chave, o) in mapaOficial) {
+            for (a in listOf(normalizarCodigo(o.alternativo), somenteNumeros(o.alternativo), somenteNumeros(o.codigo))) {
+                if (a.isNotEmpty() && !mapaOficial.containsKey(a) && !alternativos.containsKey(a)) alternativos[a] = chave
+            }
+        }
         val lidosNorm = HashSet<String>()
         val lidas = ArrayList<Linha>()
         for (l in leiturasCronologicas.asReversed()) {
-            val n = normalizarCodigo(l.codigo)
+            val n = chave(l.codigo)
             lidosNorm.add(n)
             val of = mapaOficial[n]
             val sit = when {
@@ -111,7 +127,20 @@ class Comparacao(leiturasCronologicas: List<ItemPatrimonio>, oficial: List<ItemO
         naoCadastrados = if (temLista) lidosNorm.count { !mapaOficial.containsKey(it) } else 0
     }
 
-    fun buscarOficial(codigo: String): ItemOficial? = mapaOficial[normalizarCodigo(codigo)]
+    /** Identifica o bem: o nº de patrimônio e o tombamento completo do mesmo bem dão a mesma chave. */
+    fun chave(codigo: String): String {
+        val n = normalizarCodigo(codigo)
+        if (mapaOficial.containsKey(n)) return n
+        alternativos[n]?.let { return it }
+        val d = somenteNumeros(codigo)
+        if (d.isNotEmpty()) {
+            if (mapaOficial.containsKey(d)) return d
+            alternativos[d]?.let { return it }
+        }
+        return n
+    }
+
+    fun buscarOficial(codigo: String): ItemOficial? = mapaOficial[chave(codigo)]
 
     fun percentual(): Int = if (totalOficial == 0) 0 else (encontrados * 100 / totalOficial)
 }
@@ -175,6 +204,7 @@ object Csv {
  *   info.txt          nome e data de criação
  *   leituras.csv      etiquetas lidas
  *   lista_oficial.csv lista oficial importada (opcional)
+ *   lista_preparada.csv planilha já limpa, para conferência
  */
 class Repositorio(val base: File) {
 
@@ -185,6 +215,7 @@ class Repositorio(val base: File) {
     private fun arquivoLista(id: String) = File(dir(id), "lista_oficial.csv")
     private fun arquivoInfo(id: String) = File(dir(id), "info.txt")
     private fun arquivoDataLista(id: String) = File(dir(id), "lista_oficial_data.txt")
+    private fun arquivoBase(id: String) = File(dir(id), "lista_preparada.csv")
 
     /** Converte o arquivo da versão 1.0 (patrimonio.csv) no primeiro levantamento. */
     fun migrarSeNecessario() {
@@ -267,14 +298,14 @@ class Repositorio(val base: File) {
         if (!f.exists()) return emptyList()
         return Csv.ler(f.readText(Charsets.UTF_8)).drop(1)
             .filter { it.isNotEmpty() && it[0].isNotBlank() }
-            .map { ItemOficial(it[0], it.getOrElse(1) { "" }, it.getOrElse(2) { "" }) }
+            .map { ItemOficial(it[0], it.getOrElse(1) { "" }, it.getOrElse(2) { "" }, it.getOrElse(3) { "" }) }
     }
 
     fun salvarLista(id: String, itens: List<ItemOficial>, dataImportacao: String = agora()) {
         dir(id).mkdirs()
         arquivoLista(id).writeText(
-            Csv.gerar(listOf("Codigo", "Descricao", "Local"),
-                itens.map { listOf(it.codigo, it.descricao, it.local) }), Charsets.UTF_8
+            Csv.gerar(listOf("Codigo", "Descricao", "Local", "Alternativo"),
+                itens.map { listOf(it.codigo, it.descricao, it.local, it.alternativo) }), Charsets.UTF_8
         )
         arquivoDataLista(id).writeText(dataImportacao, Charsets.UTF_8)
     }
@@ -291,6 +322,22 @@ class Repositorio(val base: File) {
     fun removerLista(id: String) {
         arquivoLista(id).delete()
         arquivoDataLista(id).delete()
+        arquivoBase(id).delete()
+    }
+
+    /** Guarda a planilha já limpa (Divisão, Seção, Tombamento, Orgão, Patrimônio, Descrição); null apaga. */
+    fun salvarBasePreparada(id: String, tabela: List<List<String>>?) {
+        val f = arquivoBase(id)
+        if (tabela == null) { f.delete(); return }
+        dir(id).mkdirs()
+        f.writeText(Csv.gerar(tabela[0], tabela.drop(1)), Charsets.UTF_8)
+    }
+
+    /** Planilha limpa da última importação (1ª linha = títulos), ou null se não houver. */
+    fun carregarBasePreparada(id: String): List<List<String>>? {
+        val f = arquivoBase(id)
+        if (!f.exists()) return null
+        return Csv.ler(f.readText(Charsets.UTF_8)).takeIf { it.size > 1 }
     }
 
     companion object {

@@ -2,6 +2,26 @@
 
 App Android que lê o código de barras das etiquetas de patrimônio e confere com a lista oficial. Ele mostra o que foi encontrado, o que está faltando e o que não está cadastrado. Os relatórios saem em Excel, PDF, CSV ou texto e podem ser enviados por e-mail ou WhatsApp.
 
+## Novidades da versão 2.7
+
+- **Limpeza automática da planilha:** ao importar a lista oficial, o app aceita a planilha da PCDF do jeito que ela vem, sem tratar antes, e faz sozinho:
+  1. remove o cabeçalho (títulos do órgão e linha de títulos), o rodapé, os totais e a assinatura;
+  2. usa só as colunas A a D: Divisão, Seção, Tombamento e Descrição;
+  3. deixa só números no Tombamento (`00200.184.684` → `00200184684`);
+  4. cria **Orgão**, com os dígitos à esquerda dos 6 últimos (`00200`), e **Patrimônio**, com os 6 últimos dígitos (`184684`).
+- **Colunas identificadas sozinhas:** o usuário não escolhe nada.
+- **Confirmação:** ao final, aparece a mensagem "Importação concluída com sucesso" com as linhas lidas, o cabeçalho removido, os itens importados e os órgãos encontrados. Linhas sem tombamento e tombamentos repetidos são apontados.
+- **Botão VER DADOS IMPORTADOS:** mostra a base como ficou (Divisão, Seção, Tombamento, Orgão, Patrimônio, Descrição), para conferir com a planilha. O mesmo vale para **⋮ → Ver lista oficial importada**.
+
+## Novidades da versão 2.6
+
+- **Importação automática:** se a 1ª linha da planilha tiver os títulos **Patrimônio**, **Tombamento**, **Descrição** e **Seção**, o app reconhece as colunas e importa sem perguntar nada. A ordem não importa. No resumo final, o botão **Trocar colunas** permite escolher à mão.
+- **Aceita os dois números:** a etiqueta pode trazer só o patrimônio (`003982`) ou o tombamento completo (`05100003982` ou `05100.003.982`). O app reconhece que é o mesmo bem.
+
+## Novidade da versão 2.5
+
+- **Atualização por cima sem perder dados:** todo APK agora é assinado com a mesma chave (`app/patcode.p12`). Na passagem para a 2.5 ainda é preciso desinstalar a versão antiga uma última vez. Da 2.5 em diante, basta instalar por cima.
+
 ## Novidades da versão 2.0
 
 - **Vários levantamentos:** um para cada inventário (ex.: "Prédio A – 2026"). Você pode criar, abrir, renomear e excluir.
@@ -22,13 +42,13 @@ App Android que lê o código de barras das etiquetas de patrimônio e confere c
 1. Toque em **Trocar** e depois em **＋ NOVO LEVANTAMENTO**. Dê um nome, por exemplo "Prédio A – 2026".
 2. O app pergunta se você quer importar a lista oficial. Toque em **Importar lista**.
 3. Escolha o arquivo no celular (.xlsx ou .csv). Para isso, ele precisa estar no celular: baixe do e-mail ou WhatsApp, ou salve do Google Drive.
-4. Indique as colunas em 3 passos. O app já sugere as colunas automaticamente:
+4. A planilha de patrimônio (com a coluna **Tombamento**) é limpa e importada na hora, mesmo com o cabeçalho da PCDF. Confira o resultado em **VER DADOS IMPORTADOS**. Com outros títulos, indique as colunas em 3 passos. O app já sugere as colunas automaticamente:
    1. Coluna do **nº de patrimônio** (obrigatória)
    2. Coluna da **descrição do bem** (opcional)
    3. Coluna do **local/setor** (opcional)
-5. Pronto. Agora é só escanear. O quadro da lista mostra "Lista oficial: N itens – em dd/mm/aaaa hh:mm".
+5. Pronto. Agora é só escanear. O quadro da lista mostra "Lista oficial: N itens – importada em dd/mm/aaaa hh:mm".
 
-**Reimportar (trocar a lista):** depois da primeira importação, o botão passa a se chamar **🔄 Reimportar lista oficial**. O app mostra uma tela de confirmação avisando que o arquivo antigo será apagado. Ele só é apagado depois que o novo arquivo for lido e as colunas forem confirmadas; se você cancelar no meio, nada muda. As leituras são mantidas e conferidas com a nova lista. Dá para reimportar quantas vezes precisar.
+**Reimportar (trocar a lista):** depois da primeira importação, o botão passa a se chamar **🔄 Reimportar lista oficial**. O app mostra uma tela de confirmação avisando que o arquivo antigo será apagado. Ele só é apagado depois que o novo arquivo for lido e as colunas forem definidas; se você cancelar no meio, nada muda. As leituras são mantidas e conferidas com a nova lista. Dá para reimportar quantas vezes precisar.
 
 Você também pode importar depois, pelo botão **Importar lista oficial** ou pelo menu **⋮**. As leituras já feitas são conferidas na hora.
 
@@ -45,15 +65,14 @@ Você também pode importar depois, pelo botão **Importar lista oficial** ou pe
 ## Uso no dia a dia
 
 1. Digite o **Local / Setor** onde você está (ex.: "SALA 12"). O texto fica sempre em maiúsculas.
-2. Toque no botão **📷** (ao lado de "Lanterna"). Com **Leitura contínua** ligada, a câmera reabre sozinha após cada leitura.
-3. Após cada leitura, a mensagem aparece na **parte superior da tela**: verde quando o item foi encontrado ou registrado, vermelha quando não consta na lista, laranja para avisos.
-3a. Se o item lido **não constar na lista oficial**, o app avisa com 3 bipes, 1 segundo de pausa e mais 3 bipes. O som segue o volume de mídia do celular.
+2. Toque em **ESCANEAR ETIQUETA**. Com **Leitura contínua** ligada, a câmera reabre sozinha após cada leitura.
+3. Se o item lido **não constar na lista oficial**, o app avisa com 3 bipes, 1 segundo de pausa e mais 3 bipes. O som segue o volume de mídia do celular.
 4. Acompanhe os contadores **Encontrados / Faltando / Não cadastrados**.
 5. No fim, toque em **Compartilhar**, escolha **Excel**, **PDF**, **CSV** ou **Texto** e depois o WhatsApp, Gmail, Outlook etc. No **PDF**, o app pergunta a ordenação: a coluna principal (Ordem de leitura, Código, Descrição, Local / Setor, Situação ou Data/hora), o sentido (crescente ▲ ou decrescente ▼) e, se quiser, uma segunda coluna de desempate. O cabeçalho do PDF mostra o Local / Setor digitado e a ordenação usada.
 
 ---
 
-## Como atualizar o app no GitHub (substituindo a versão 1.0)
+## Como atualizar o app no GitHub
 
 1. Descompacte o zip. Vai aparecer a pasta `PatCode`.
 2. No repositório do GitHub, clique em **Add file → Upload files**.
@@ -62,6 +81,10 @@ Você também pode importar depois, pelo botão **Importar lista oficial** ou pe
 5. Abra a aba **Actions** e espere o "Gerar APK" ficar verde (cerca de 5 minutos).
 6. No celular, abra **Releases** e baixe o novo `PatCode.apk` (versão v2.0.x).
 7. Instale **por cima** da versão atual. **Não desinstale antes**, senão os dados são apagados.
+
+**Só na passagem para a 2.5:** o Android vai recusar a instalação por cima, porque as versões antigas tinham outra assinatura. Em cada levantamento, use **⋮ → Salvar cópia em…** (Excel e CSV) e guarde os arquivos em Downloads ou no Drive. Só depois desinstale a versão antiga e instale a 2.5.
+
+**Arquivo `app/patcode.p12`:** é a chave de assinatura. Não apague, não troque e guarde uma cópia. Sem ela, volta a ser preciso desinstalar para atualizar. Prefira manter o repositório privado: quem tiver a chave consegue gerar um APK que o celular aceita como atualização do PatCode.
 
 O arquivo `.github/workflows/build-apk.yml` não precisa ser trocado. A versão nova só muda o nome da release de v1.0.x para v2.0.x.
 

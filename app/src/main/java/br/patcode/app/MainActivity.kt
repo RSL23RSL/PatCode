@@ -12,8 +12,6 @@ import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
 import android.text.TextWatcher
-import android.graphics.drawable.GradientDrawable
-import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
@@ -24,7 +22,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -266,7 +263,7 @@ class MainActivity : AppCompatActivity() {
         supportActionBar?.subtitle = null
 
         if (comp.temLista) {
-            val importadaEm = if (dataListaOficial.isNotBlank()) " – em ${dataListaOficial.take(16)}" else ""
+            val importadaEm = if (dataListaOficial.isNotBlank()) " – importada em ${dataListaOficial.take(16)}" else ""
             txtResumoLista.text = "Lista oficial: ${comp.totalOficial} itens$importadaEm\n" +
                     "✔ Encontrados: ${comp.encontrados} (${comp.percentual()}%)   " +
                     "✖ Faltando: ${comp.faltando.size}   ⚠ Não cadastrados: ${comp.naoCadastrados}"
@@ -314,7 +311,7 @@ class MainActivity : AppCompatActivity() {
         txtVazio.visibility = if (visiveis.isEmpty()) View.VISIBLE else View.GONE
         txtVazio.text = when {
             leituras.isEmpty() && filtro != Filtro.FALTANDO ->
-                "Nenhuma etiqueta lida ainda.\nToque em 📷 para começar."
+                "Nenhuma etiqueta lida ainda.\nToque em ESCANEAR ETIQUETA para começar."
             filtro == Filtro.FALTANDO && local == null && termo.isEmpty() -> "🎉 Nenhum item faltando!"
             else -> "Nenhum item corresponde ao filtro."
         }
@@ -364,9 +361,9 @@ class MainActivity : AppCompatActivity() {
         val codigo = bruto.trim()
         if (codigo.isEmpty()) return
         val continuo = vindoDaCamera && checkContinuo.isChecked
-        val norm = normalizarCodigo(codigo)
+        val chave = comp.chave(codigo)
 
-        if (leituras.any { normalizarCodigo(it.codigo) == norm }) {
+        if (leituras.any { comp.chave(it.codigo) == chave }) {
             if (continuo) {
                 toast("⚠ $codigo já foi lido – ignorado")
                 lerNovamente()
@@ -548,7 +545,7 @@ class MainActivity : AppCompatActivity() {
                 .setMessage("Este levantamento já tem uma lista oficial com ${oficial.size} itens.\n\n" +
                         "Ao continuar, o ARQUIVO ANTIGO SERÁ APAGADO e substituído pelo novo arquivo " +
                         "que você escolher.\n\n" +
-                        "• O antigo só é apagado depois que o novo for lido e as colunas confirmadas. " +
+                        "• O antigo só é apagado depois que o novo for lido e as colunas definidas. " +
                         "Se você cancelar no meio, nada muda.\n" +
                         "• As leituras já feitas são mantidas e conferidas com a nova lista.\n\n" +
                         "Deseja apagar a lista antiga e importar a nova?")
@@ -568,18 +565,29 @@ class MainActivity : AppCompatActivity() {
     private fun lerListaOficial(uri: Uri) {
         toast("Lendo arquivo…")
         Thread {
-            val resultado: Result<List<List<String>>> = runCatching {
+            val resultado: Result<Pair<List<List<String>>, ImportadorLista.BasePreparada?>> = runCatching {
                 val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: throw IllegalStateException("Não foi possível abrir o arquivo.")
-                ImportadorLista.lerTabela(bytes)
+                val tabela = ImportadorLista.lerTabela(bytes)
+                tabela to ImportadorLista.prepararBase(tabela)      // limpeza automática da planilha
             }
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
-                resultado.onSuccess { tabela ->
+                resultado.onSuccess { (tabela, base) ->
                     if (tabela.isEmpty()) {
                         erro("O arquivo está vazio.")
+                    } else if (base != null && base.itens > 0) {
+                        concluirImportacaoBase(base)                   // planilha de patrimônio: nada a perguntar
+                    } else if (base != null) {
+                        erro("Encontrei a coluna Tombamento, mas nenhuma linha abaixo dela tem número de tombamento.")
                     } else {
-                        perguntarCabecalho(tabela)
+                        val c = ImportadorLista.reconhecerColunas(tabela[0])
+                        if (c != null && tabela.size > 1) {      // planilha padrão: importa sem perguntar nada
+                            importSemCabecalho = false
+                            concluirImportacao(tabela, c.codigo, c.descricao, c.local, c.alternativo, automatica = true)
+                        } else {
+                            perguntarCabecalho(tabela)
+                        }
                     }
                 }.onFailure { e ->
                     erro(e.message ?: "Arquivo inválido. Use .xlsx ou .csv.")
@@ -664,8 +672,11 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun concluirImportacao(tabela: List<List<String>>, colCodigo: Int, colDesc: Int, colLocal: Int) {
-        val itens = ImportadorLista.montarItens(tabela, colCodigo, colDesc, colLocal)
+    private fun concluirImportacao(
+        tabela: List<List<String>>, colCodigo: Int, colDesc: Int, colLocal: Int,
+        colAlt: Int = -1, automatica: Boolean = false
+    ) {
+        val itens = ImportadorLista.montarItens(tabela, colCodigo, colDesc, colLocal, colAlt)
         if (itens.isEmpty()) {
             erro("Nenhum código encontrado na coluna escolhida.")
             return
@@ -673,6 +684,7 @@ class MainActivity : AppCompatActivity() {
         val antigos = oficial.size
         if (antigos > 0) repo.removerLista(lev.id)      // apaga o arquivo antigo
         repo.salvarLista(lev.id, itens)                 // grava o novo
+        repo.salvarBasePreparada(lev.id, null)
         oficial = itens
         dataListaOficial = repo.dataLista(lev.id)
         atualizarTela()
@@ -696,12 +708,111 @@ class MainActivity : AppCompatActivity() {
                 if (repetidos.size > 5) append("…")
                 append('\n')
             }
+            if (automatica) {
+                append("\nColunas reconhecidas:\n")
+                listOf("Código" to colCodigo, "Também aceita" to colAlt, "Descrição" to colDesc, "Local" to colLocal)
+                    .filter { it.second >= 0 }
+                    .forEach { (uso, i) -> append("• $uso: ${tabela[0][i]} (${ImportadorLista.letraColuna(i)})\n") }
+            }
         }
-        dialogo()
+        val aviso = dialogo()
             .setTitle(if (antigos > 0) "Lista reimportada ✔" else "Lista importada ✔")
             .setMessage(resumo + "\nLevantamento: \"${lev.nome}\"" +
                     "\n\nAgora é só escanear. Use os filtros Encontrados / Faltando / Não cadastrados para conferir.")
             .setPositiveButton("OK", null)
+        if (automatica) aviso.setNeutralButton("Trocar colunas") { _, _ -> perguntarCabecalho(tabela) }
+        aviso.setNegativeButton("Ver dados importados") { _, _ -> verListaOficial() }
+        aviso.show()
+    }
+
+    /** Importa a planilha de patrimônio já limpa e mostra a confirmação. */
+    private fun concluirImportacaoBase(base: ImportadorLista.BasePreparada) {
+        val t = base.tabela                 // Divisão, Seção, Tombamento, Orgão, Patrimônio, Descrição
+        // Código = Tombamento (único); o Patrimônio (6 dígitos) também é aceito na leitura.
+        val itens = ImportadorLista.montarItens(t, 2, 5, 1, 4)
+        val antigos = oficial.size
+        if (antigos > 0) repo.removerLista(lev.id)      // apaga a lista antiga
+        repo.salvarLista(lev.id, itens)
+        repo.salvarBasePreparada(lev.id, t)
+        oficial = itens
+        dataListaOficial = repo.dataLista(lev.id)
+        atualizarTela()
+
+        val dados = t.drop(1)
+        val repetidos = dados.size - itens.size
+        val orgaos = dados.groupingBy { it[3].ifEmpty { "(vazio)" } }.eachCount()
+            .entries.sortedByDescending { it.value }
+        val patrimonioDuplo = dados.groupBy { normalizarCodigo(it[4]) }
+            .filterValues { g -> g.map { normalizarCodigo(it[2]) }.toSet().size > 1 }.keys
+        val resumo = buildString {
+            if (antigos > 0) append("Lista antiga ($antigos itens) apagada e substituída.\n\n")
+            append("Arquivo lido: ${base.linhasArquivo} linhas com conteúdo\n")
+            append("• Cabeçalho removido: ${base.linhasCabecalho} linhas\n")
+            if (base.outrasIgnoradas > 0)
+                append("• Linhas sem dados nas colunas da lista (rodapé, totais, assinatura): ${base.outrasIgnoradas}\n")
+            if (base.semTombamento.isNotEmpty()) {
+                append("• ⚠ Linhas sem nº de tombamento (ignoradas): ${base.semTombamento.size}\n")
+                base.semTombamento.take(3).forEach { append("   – ").append(it).append('\n') }
+            }
+            if (repetidos > 0) append("• ⚠ Tombamentos repetidos (ignorados): $repetidos\n")
+            append("\n✔ Itens importados: ${itens.size}\n\n")
+            append("Colunas lidas: ${base.colunasLidas}\n")
+            append("Tombamento: só números · Orgão: dígitos à esquerda · Patrimônio: 6 últimos dígitos\n")
+            append("Orgãos: ").append(orgaos.joinToString(", ") { "${it.key} (${it.value})" }).append('\n')
+            if (base.curtos.isNotEmpty())
+                append("⚠ Tombamentos com 6 dígitos ou menos (sem Orgão): ${base.curtos.size} – ex.: " +
+                        base.curtos.take(3).joinToString(", ") + "\n")
+            if (patrimonioDuplo.isNotEmpty())
+                append("⚠ Mesmo patrimônio em órgãos diferentes: ${patrimonioDuplo.take(3).joinToString(", ")}. " +
+                        "Nesses itens, leia o tombamento completo.\n")
+            append("\nLevantamento: \"${lev.nome}\"\n\nToque em VER DADOS IMPORTADOS para conferir a base.")
+        }
+        dialogo()
+            .setTitle(if (antigos > 0) "✔ Lista reimportada com sucesso" else "✔ Importação concluída com sucesso")
+            .setMessage(resumo)
+            .setPositiveButton("OK", null)
+            .setNeutralButton("Ver dados importados") { _, _ -> verListaOficial() }
+            .show()
+    }
+
+    /** Mostra a lista oficial como ficou depois da importação, para conferência. */
+    private fun verListaOficial() {
+        if (oficial.isEmpty()) { toast("Este levantamento não tem lista oficial"); return }
+        val tabela = repo.carregarBasePreparada(lev.id) ?: run {
+            val comAlt = oficial.any { it.alternativo.isNotBlank() }
+            listOf(listOf("Código", "Descrição", "Local") + (if (comAlt) listOf("Também aceita") else emptyList())) +
+                    oficial.map { listOf(it.codigo, it.descricao, it.local) + (if (comAlt) listOf(it.alternativo) else emptyList()) }
+        }
+        val nCol = tabela[0].size
+        val larguras = (0 until nCol).map { c -> tabela.maxOf { it.getOrElse(c) { "" }.length } }
+        fun formatar(linha: List<String>) = (0 until nCol).joinToString("  ") { c ->
+            val v = linha.getOrElse(c) { "" }
+            if (c == nCol - 1) v else v.padEnd(larguras[c])
+        }
+        val titulos = formatar(tabela[0])
+        val texto = android.text.SpannableStringBuilder()
+        texto.append("${tabela.size - 1} itens")
+        if (dataListaOficial.isNotBlank()) texto.append(" · importada em ${dataListaOficial.take(16)}")
+        texto.append("\nArraste para o lado para ver a descrição completa.\n\n")
+        val ini = texto.length
+        texto.append(titulos)
+        texto.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), ini, texto.length, 0)
+        texto.append('\n').append("─".repeat(titulos.length.coerceAtMost(200))).append('\n')
+        tabela.drop(1).forEach { texto.append(formatar(it)).append('\n') }
+        val tv = TextView(this).apply {
+            text = texto
+            setTextIsSelectable(true)
+            typeface = android.graphics.Typeface.MONOSPACE
+            textSize = 11f
+            setPadding(40, 24, 40, 24)
+        }
+        val rolagem = android.widget.ScrollView(this).apply {
+            addView(android.widget.HorizontalScrollView(this@MainActivity).apply { addView(tv) })
+        }
+        dialogo()
+            .setTitle("Lista oficial importada")
+            .setView(rolagem)
+            .setPositiveButton("Fechar", null)
             .show()
     }
 
@@ -888,6 +999,7 @@ class MainActivity : AppCompatActivity() {
             R.id.menu_levantamentos -> abrirLevantamentos()
             R.id.menu_importar -> importarLista()
             R.id.menu_remover_lista -> removerLista()
+            R.id.menu_ver_lista -> verListaOficial()
             R.id.menu_salvar_copia -> escolherFormato(compartilhar = false)
             R.id.menu_ver_arquivo -> verArquivo()
             R.id.menu_limpar -> limparLeituras()
@@ -914,9 +1026,11 @@ class MainActivity : AppCompatActivity() {
                         "(ex.: \"Prédio A – 2026\").\n\n" +
                         "2. LISTA OFICIAL – logo depois de criar o levantamento e ANTES de escanear, " +
                         "toque em \"Importar lista oficial\" e escolha a planilha (.xlsx) ou .csv. " +
-                        "Indique a coluna do nº de patrimônio, da descrição e do local.\n\n" +
+                        "A planilha de patrimônio (Divisão, Seção, Tombamento, Descrição) é limpa e importada sozinha, " +
+                        "mesmo com o cabeçalho da PCDF; no fim, toque em VER DADOS IMPORTADOS para conferir. " +
+                        "Com outros títulos, indique as colunas.\n\n" +
                         "3. LOCAL – digite a sala/setor onde você está. Ele é gravado em cada leitura.\n\n" +
-                        "4. ESCANEAR – toque no botão 📷 e leia as etiquetas. O app avisa se o item não consta na lista.\n\n" +
+                        "4. ESCANEAR – leia as etiquetas. O app avisa se o item não consta na lista.\n\n" +
                         "5. CONFERIR – use os filtros Encontrados, Faltando e Não cadastrados, " +
                         "a busca e o filtro por local.\n\n" +
                         "6. COMPARTILHAR – envie em Excel, PDF, CSV ou texto por e-mail ou WhatsApp."
@@ -935,47 +1049,7 @@ class MainActivity : AppCompatActivity() {
         addView(v)
     }
 
-    /**
-     * Mensagem informativa na PARTE SUPERIOR da tela.
-     * Verde = encontrado/registrado, vermelho = não consta na lista, laranja = atenção.
-     * Aparece também por cima da câmera (leitura contínua).
-     */
-    private var avisoAtual: Toast? = null
-
-    @Suppress("DEPRECATION")
-    private fun toast(msg: String) {
-        val corFundo = when {
-            msg.startsWith("✔") -> R.color.verde
-            msg.contains("NÃO consta") -> R.color.vermelho
-            msg.startsWith("⚠") -> R.color.laranja
-            else -> R.color.preto
-        }
-        val dp = resources.displayMetrics.density
-        try {
-            val texto = TextView(this).apply {
-                text = msg
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.branco))
-                textSize = 16f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                gravity = Gravity.CENTER
-                setPadding((18 * dp).toInt(), (12 * dp).toInt(), (18 * dp).toInt(), (12 * dp).toInt())
-                background = GradientDrawable().apply {
-                    cornerRadius = 14 * dp
-                    setColor(ContextCompat.getColor(this@MainActivity, corFundo))
-                }
-                maxWidth = (resources.displayMetrics.widthPixels * 0.92).toInt()
-            }
-            avisoAtual?.cancel()
-            avisoAtual = Toast(applicationContext).apply {
-                view = texto
-                duration = Toast.LENGTH_SHORT
-                setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL, 0, (64 * dp).toInt())
-                show()
-            }
-        } catch (e: Exception) {
-            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()   // plano B: aviso padrão
-        }
-    }
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     private fun erro(msg: String) {
         dialogo().setTitle("Atenção").setMessage(msg).setPositiveButton("OK", null).show()

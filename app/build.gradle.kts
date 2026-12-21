@@ -11,15 +11,26 @@ android {
         applicationId = "br.patcode.app"
         minSdk = 24          // Android 7.0 ou superior
         targetSdk = 34
-        versionCode = 7
-        versionName = "2.5"
+        versionCode = 9
+        versionName = "2.7"
+    }
+
+    // Chave fixa: todo APK sai com a mesma assinatura, e o Android aceita atualizar por cima.
+    // NUNCA troque nem apague o arquivo app/patcode.p12.
+    signingConfigs {
+        create("patcode") {
+            storeFile = file("patcode.p12")
+            storeType = "PKCS12"
+            storePassword = "patcode2026"
+            keyAlias = "patcode"
+            keyPassword = "patcode2026"
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Assina a versão release com a chave de debug para permitir instalação direta.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("patcode")
         }
     }
     compileOptions {
